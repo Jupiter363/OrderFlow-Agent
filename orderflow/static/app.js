@@ -73,7 +73,9 @@ function updateControls() {
   view["next-step"].hidden = !view.guided.checked;
   if (view["follow-live"]) view["follow-live"].hidden = followLatest || timeline.length === 0;
   if (view["composer-hint"] && !preset) {
-    view["composer-hint"].textContent = busy ? "Agent 正在处理本次请求。" : "发送一条新请求会开始独立演练。";
+    view["composer-hint"].textContent = stream?.finished
+      ? "查看完余下节点后，可以继续对话。"
+      : busy ? "Agent 正在处理本次请求。" : "发送一条新请求会开始独立演练。";
   }
 }
 
@@ -347,6 +349,11 @@ async function runAction(path, body, request, { start = false, message } = {}) {
     }
     await consumeFrames(await fetch(path, params));
     stream.finished = true;
+    if (stream.queue.length) {
+      setStatus("等待查看");
+      view.summary.textContent = "本轮节点已收到。点击「下一步」继续查看。";
+      pipelineLabel();
+    }
     finishStream();
   } catch (error) {
     view.error.textContent = error instanceof TypeError ? "暂时无法连接服务，请稍后重试。" : error.message;

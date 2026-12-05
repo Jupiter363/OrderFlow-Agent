@@ -146,6 +146,7 @@ def desktop(page, base):
     assert frames[-1]["run"]["status"] == "awaiting_confirmation"
     next_step = page.locator("#next-step")
     expect(next_step).to_be_enabled()
+    expect(page.locator("#case-status")).to_have_text("等待查看")
     expect(page.locator("#trace button")).to_have_count(1)
     expect(page.locator("#stage-title")).to_have_text("判断意图")
     evidence(page, "08-desktop-guided.png", full=False)
