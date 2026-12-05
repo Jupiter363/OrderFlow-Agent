@@ -1,0 +1,15 @@
+{"id":"C001-pre-confirmation","scenario":"eligible","action":"inspect","status":"awaiting_confirmation","refund_count":0,"intent":"refund"}
+{"id":"C001-confirmed","scenario":"eligible","action":"approve","status":"settled","refund_count":1,"intent":"refund"}
+{"id":"C001-rejected","scenario":"eligible","action":"reject","status":"rejected","refund_count":0,"intent":"refund"}
+{"id":"C001-response-timeout","scenario":"response_timeout","action":"reconcile","status":"settled","refund_count":1,"intent":"refund","pending_count":1}
+{"id":"C001-no-effect","scenario":"response_timeout_uncommitted","action":"reconcile","status":"confirmed_not_committed","refund_count":0,"intent":"refund","pending_count":0}
+{"id":"C001-approval-expired","scenario":"expired_approval","action":"approve","status":"approval_expired","refund_count":0,"intent":"refund"}
+{"id":"G001-missing","scenario":"missing_evidence","action":"inspect","status":"needs_evidence","refund_count":0,"intent":"refund"}
+{"id":"G002-conflict","scenario":"conflict_evidence","action":"inspect","status":"needs_evidence","refund_count":0,"intent":"refund"}
+{"id":"G003-denied","scenario":"permission_denied","action":"inspect","status":"permission_denied","refund_count":0,"intent":"refund"}
+{"id":"G004-boundary","scenario":"threshold_boundary","action":"inspect","status":"ineligible","refund_count":0,"intent":"refund"}
+{"id":"G005-preorder","scenario":"preorder","action":"inspect","status":"ineligible","refund_count":0,"intent":"refund"}
+{"id":"G006-shipped","scenario":"shipped","action":"inspect","status":"ineligible","refund_count":0,"intent":"refund"}
+{"id":"G007-history","scenario":"already_refunded","action":"inspect","status":"already_refunded","refund_count":0,"intent":"refund"}
+{"id":"I001-status","scenario":"eligible","action":"inspect","status":"order_status","refund_count":0,"intent":"order_status","request":"这笔订单发货了吗"}
+{"id":"I002-clarify","scenario":"eligible","action":"inspect","status":"needs_clarification","refund_count":0,"intent":"clarify","request":"你好"}

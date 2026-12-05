@@ -1,0 +1,94 @@
+.lab-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.lab-catalog, .lab-result {
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--paper);
+}
+.catalog-header {
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.catalog-header h2, .lab-result h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.35;
+}
+.lab-list-message, .lab-list-retry { margin: 16px 20px; }
+.lab-list-message { color: var(--muted); line-height: 1.55; }
+.lab-list-message[data-error="true"] { color: var(--red); }
+#lab-list, .lab-checks { padding: 0; margin: 0; list-style: none; }
+.lab-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 20px;
+}
+.lab-entry + .lab-entry { border-top: 1px solid var(--rule); }
+.lab-entry h3 { font-size: 1rem; }
+.lab-entry p {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: .86rem;
+  line-height: 1.55;
+}
+.lab-entry .lab-stage { margin-top: 6px; font-size: .77rem; color: var(--blue); }
+.lab-entry-action { flex-shrink: 0; text-align: right; }
+.lab-entry-action .lab-entry-state {
+  margin: 5px 0 0;
+  font-size: .76rem;
+}
+.lab-entry-state[data-tone="success"] { color: var(--green); }
+.lab-entry-state[data-tone="stop"] { color: var(--red); }
+.lab-result { overflow: hidden; }
+.lab-result-body { padding: 18px 20px 20px; }
+.lab-result-note, .lab-result-error {
+  margin: 0;
+  font-size: .88rem;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.lab-result-error { color: var(--red); }
+.lab-checks { margin-top: 12px; }
+.lab-checks li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: .88rem;
+}
+.lab-checks li > :first-child { overflow-wrap: anywhere; }
+.lab-checks li > :last-child { color: var(--green); flex-shrink: 0; }
+.lab-checks li[data-passed="false"] > :last-child { color: var(--red); }
+.lab-details { margin-top: 16px; font-size: .86rem; }
+.lab-details summary { cursor: pointer; color: var(--blue); font-weight: 650; }
+.lab-details pre {
+  max-block-size: 28rem;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 12px;
+  background: var(--blue-tint);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font: .79rem/1.55 Consolas, "Noto Sans Mono CJK SC", monospace;
+}
+.lab-result-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+@media (max-width: 760px) {
+  .lab-workspace { grid-template-columns: 1fr; }
+  .lab-workspace button { min-height: 44px; }
+}
+@media (max-width: 440px) {
+  .lab-entry { padding-inline: 14px; gap: 8px; }
+  .lab-entry-action button { padding-inline: 9px; }
+  .catalog-header, .lab-result-body { padding-inline: 14px; }
+}
