@@ -1,11 +1,15 @@
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from secrets import compare_digest, token_urlsafe
 from typing import Any, NotRequired, TypedDict
 
-from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from .intent import classify_intent
+from .core_tools import BUYER_ID, READ_TOOLS, RULE, FixtureReadTools, ToolAccessDenied
+from .intent import IntentDecision, classify_intent
 from .ledger import RefundLedger
 from .models import (
     Confirmation,
@@ -13,6 +17,7 @@ from .models import (
     Intent,
     IntentSource,
     OrderSnapshot,
+    ReadTool,
     RefundPolicy,
     RefundQuote,
     RunEvent,
@@ -21,13 +26,7 @@ from .models import (
 )
 
 
-ORDER_ID = "ORD-A1B2C3D4"
-BUYER_ID = "demo-buyer"
-RULE = RefundPolicy(
-    version="refund-cn@18#R001",
-    minimum_paid_hours=48,
-    description="普通商品支付超过 48 小时且尚未发货，可申请全额退款。",
-)
+APPROVAL_TTL = timedelta(minutes=15)
 
 
 class WorkflowState(TypedDict):
@@ -42,7 +41,10 @@ class WorkflowState(TypedDict):
     intent: NotRequired[Intent]
     intent_source: NotRequired[IntentSource]
     order: NotRequired[dict]
+    read_tools: NotRequired[list[ReadTool]]
+    evidence_conflict: NotRequired[bool]
     policy_version: NotRequired[str]
+    policy: NotRequired[dict]
     quote: NotRequired[dict]
     confirmation: NotRequired[dict]
     operation_id: NotRequired[str]
@@ -65,19 +67,22 @@ def initial_state(run_id: str, scenario: Scenario, request: str) -> WorkflowStat
     }
 
 
+def tools_for(state: WorkflowState) -> FixtureReadTools:
+    return FixtureReadTools(state["subject_id"], state["scenario"], state["intent"])
+
+
 def read_order_snapshot(subject_id: str, scenario: Scenario) -> OrderSnapshot | None:
-    """Read a per-run fixture under the simulated buyer's resource scope."""
-    if subject_id != BUYER_ID:
+    """Read and merge authoritative observations for a scoped fixture."""
+    tools = FixtureReadTools(subject_id, scenario, "order_status")
+    try:
+        order = tools.read_order()
+        observations = tools.read_logistics()
+    except ToolAccessDenied:
         return None
-    version = "order@1" if scenario in ("eligible", "response_timeout") else f"{scenario}@1"
-    return OrderSnapshot(
-        order_id=ORDER_ID,
-        amount_cents=12900,
-        paid_hours=48 if scenario == "threshold_boundary" else 72,
-        product_type="preorder" if scenario == "preorder" else "standard",
-        shipment_status=None if scenario == "missing_evidence" else "not_shipped",
-        version=version,
-    )
+    statuses = {item.shipment_status for item in observations if item.shipment_status}
+    if len(statuses) == 1:
+        return order.model_copy(update={"shipment_status": next(iter(statuses))})
+    return order
 
 
 def record(state: WorkflowState, node: str, message: str, **updates: Any) -> dict:
@@ -85,8 +90,10 @@ def record(state: WorkflowState, node: str, message: str, **updates: Any) -> dic
     return {**updates, "message": message, "events": [*state["events"], event.model_dump()]}
 
 
-def classify(state: WorkflowState) -> dict:
-    decision = classify_intent(state["request"])
+def classify(
+    state: WorkflowState, *, intent_classifier: Callable[[str], IntentDecision] = classify_intent
+) -> dict:
+    decision = intent_classifier(state["request"])
     source = "模型" if decision.source == "model" else "离线分类器"
     labels = {"refund": "退款申请", "order_status": "查询订单", "clarify": "需要澄清"}
     return record(
@@ -98,6 +105,16 @@ def classify(state: WorkflowState) -> dict:
     )
 
 
+def plan_evidence(state: WorkflowState) -> dict:
+    selected = READ_TOOLS[state["intent"]]
+    message = (
+        "查询计划包含订单、物流、历史退款和版本化规则。"
+        if state["intent"] == "refund"
+        else "查询计划包含订单和物流。"
+    )
+    return record(state, "plan_evidence", message, read_tools=list(selected))
+
+
 def clarify(state: WorkflowState) -> dict:
     return record(
         state, "clarify", "请说明想查询订单状态，还是想核对退款条件。", status="needs_clarification"
@@ -105,11 +122,18 @@ def clarify(state: WorkflowState) -> dict:
 
 
 def read_order(state: WorkflowState) -> dict:
-    order = read_order_snapshot(state["subject_id"], state["scenario"])
-    if order is None:
+    tools = tools_for(state)
+    try:
+        order = tools.read_order()
+        observations = tools.read_logistics()
+    except ToolAccessDenied:
         return record(
             state, "read_order", "当前演示身份没有这笔订单的读取权限。", status="permission_denied"
         )
+    observed_statuses = {item.shipment_status for item in observations if item.shipment_status}
+    conflict = len(observed_statuses) > 1
+    if len(observed_statuses) == 1:
+        order = order.model_copy(update={"shipment_status": next(iter(observed_statuses))})
     shipment_label = {"not_shipped": "尚未发货", "shipped": "已发货", None: "缺少发货记录"}
     product_label = {"standard": "普通商品", "preorder": "预售商品", None: "商品类型未知"}
     paid_label = (
@@ -119,37 +143,97 @@ def read_order(state: WorkflowState) -> dict:
         Evidence(
             source="订单快照",
             detail=f"{order.order_id}，{product_label[order.product_type]}，{paid_label}。",
+            id=f"order:{order.version}",
+            kind="order",
+            version=order.version,
+            order_id=order.order_id,
         ),
-        Evidence(source="物流快照", detail=f"{shipment_label[order.shipment_status]}。"),
+        *(
+            Evidence(
+                source=item.source,
+                detail=f"{shipment_label[item.shipment_status]}。",
+                id=f"logistics:{item.version}",
+                kind="logistics",
+                version=item.version,
+                order_id=order.order_id,
+            )
+            for item in observations
+        ),
     ]
     message = "已读取订单。"
     status: RunStatus = "processing"
     if state["intent"] == "order_status":
-        status = "order_status"
-        message = f"已查询订单，{shipment_label[order.shipment_status]}。"
+        status = "needs_evidence" if conflict else "order_status"
+        message = (
+            "物流来源互相冲突，暂时无法确认发货状态。"
+            if conflict else f"已查询订单，{shipment_label[order.shipment_status]}。"
+        )
     return record(
         state,
         "read_order",
         message,
         status=status,
         order=order.model_dump(),
+        evidence_conflict=conflict,
         evidence=[item.model_dump() for item in evidence],
     )
 
 
-def retrieve_policy(state: WorkflowState) -> dict:
-    evidence = Evidence(source=RULE.version, detail=RULE.description)
+def read_refund_history(state: WorkflowState) -> dict:
+    receipt = tools_for(state).read_refund_history()
+    if receipt is None:
+        return record(state, "read_refund_history", "权威退款历史中没有已完成的退款。")
+    evidence = Evidence(
+        source="支付服务退款历史",
+        detail=f"已入账凭证 {receipt.receipt_id}，金额 {receipt.amount_cents / 100:.2f} 元。",
+        id=f"refund_history:{receipt.receipt_id}",
+        kind="refund_history",
+        version=receipt.version,
+        order_id=state["order"]["order_id"],
+    )
     return record(
         state,
-        "retrieve_policy",
-        f"已检索适用范围待核对的规则 {RULE.version}。",
-        policy_version=RULE.version,
+        "read_refund_history",
+        "支付服务已有退款凭证，本次操作结束。",
+        status="already_refunded",
         evidence=[*state["evidence"], evidence.model_dump()],
     )
 
 
+def retrieve_policy(state: WorkflowState) -> dict:
+    policy = tools_for(state).lookup_refund_policy()
+    evidence = Evidence(
+        source=policy.version,
+        detail=policy.description,
+        id=f"rule:{policy.version}",
+        kind="rule",
+        version=policy.version,
+    )
+    return record(
+        state,
+        "retrieve_policy",
+        f"已查到当前教学规则 {policy.version}，等待核对适用条件。",
+        policy_version=policy.version,
+        policy=policy.model_dump(),
+        evidence=[*state["evidence"], evidence.model_dump()],
+    )
+
+
+def evidence_ids(state: WorkflowState) -> list[str]:
+    return [item["id"] for item in state["evidence"] if item.get("id")]
+
+
 def evaluate_policy(state: WorkflowState) -> dict:
     order = OrderSnapshot.model_validate(state["order"])
+    # Existing checkpoints may only contain the version string.
+    policy = RefundPolicy.model_validate(state["policy"]) if state.get("policy") else RULE
+    if state.get("evidence_conflict"):
+        return record(
+            state,
+            "evaluate_policy",
+            "仓库与承运商的发货状态冲突，请先补充可核实的物流证据。",
+            status="needs_evidence",
+        )
     if order.product_type is None or order.paid_hours is None or order.shipment_status is None:
         return record(
             state,
@@ -161,7 +245,11 @@ def evaluate_policy(state: WorkflowState) -> dict:
         return record(
             state, "evaluate_policy", "R001 不适用于预售商品。", status="ineligible"
         )
-    if order.shipment_status != "not_shipped" or order.paid_hours <= RULE.minimum_paid_hours:
+    if order.shipment_status == "shipped":
+        return record(
+            state, "evaluate_policy", "已有发货证据，订单不满足 R001。", status="ineligible"
+        )
+    if order.paid_hours <= policy.minimum_paid_hours:
         return record(
             state, "evaluate_policy", "订单未满足 R001 的退款条件。", status="ineligible"
         )
@@ -171,15 +259,17 @@ def evaluate_policy(state: WorkflowState) -> dict:
         order_id=order.order_id,
         amount_cents=order.amount_cents,
         order_version=order.version,
-        rule_version=RULE.version,
+        rule_version=policy.version,
+        expires_at=datetime.now(UTC) + APPROVAL_TTL,
+        evidence_ids=evidence_ids(state),
         token=token_urlsafe(24),
     )
     return record(
         state,
         "evaluate_policy",
-        "订单满足 R001。请确认退款方案，确认前退款写入数为 0。",
+        "规则核验通过。请确认退款方案，确认前退款写入数为 0。",
         status="awaiting_confirmation",
-        quote=quote.model_dump(),
+        quote=quote.model_dump(mode="json"),
     )
 
 
@@ -191,15 +281,33 @@ def await_confirmation(state: WorkflowState) -> dict:
         "amount_cents": quote.amount_cents,
         "order_version": quote.order_version,
         "rule_version": quote.rule_version,
+        "expires_at": quote.expires_at.isoformat() if quote.expires_at else None,
     })
     confirmation = Confirmation.model_validate(payload)
     if not token_matches(quote.token, confirmation.confirmation_token):
         raise ValueError("Confirmation must match the current quote.")
+    if confirmation.approved and quote_expired(quote, state["scenario"]):
+        return record(
+            state,
+            "await_confirmation",
+            "退款方案已过确认期限。请重新启动练习生成新方案。",
+            status="approval_expired",
+            confirmation=confirmation.model_dump(),
+        )
     status: RunStatus = "processing" if confirmation.approved else "rejected"
     message = "已确认当前退款方案。" if confirmation.approved else "已拒绝退款方案。"
     return record(
         state, "await_confirmation", message, status=status, confirmation=confirmation.model_dump()
     )
+
+
+def quote_expired(quote: RefundQuote, scenario: Scenario) -> bool:
+    expires_at = quote.expires_at
+    if expires_at is None:
+        # Older local checkpoints did not put a deadline on the quote.
+        return False
+    now = expires_at if scenario == "expired_approval" else datetime.now(UTC)
+    return now >= expires_at
 
 
 def approved_quote(state: WorkflowState) -> RefundQuote | None:
@@ -210,10 +318,12 @@ def approved_quote(state: WorkflowState) -> RefundQuote | None:
     if (
         confirmation.approved
         and token_matches(quote.token, confirmation.confirmation_token)
+        and not quote_expired(quote, state["scenario"])
         and state["intent"] == "refund"
         and quote.run_id == state["run_id"]
         and quote.subject_id == state["subject_id"]
         and quote.rule_version == RULE.version
+        and (not quote.evidence_ids or quote.evidence_ids == evidence_ids(state))
         and order is not None
         and quote.order_id == order.order_id
         and quote.order_version == order.version
@@ -222,6 +332,7 @@ def approved_quote(state: WorkflowState) -> RefundQuote | None:
         and order.paid_hours is not None
         and order.paid_hours > RULE.minimum_paid_hours
         and order.shipment_status == "not_shipped"
+        and tools_for(state).read_refund_history() is None
     ):
         return quote
     return None
@@ -234,7 +345,12 @@ def await_reconciliation(state: WorkflowState) -> dict:
     return {}
 
 
-def build_workflow(checkpointer: SqliteSaver, ledger: RefundLedger):
+def build_workflow(
+    checkpointer: BaseCheckpointSaver,
+    ledger: RefundLedger,
+    *,
+    intent_classifier: Callable[[str], IntentDecision] = classify_intent,
+):
     def prepare_operation(state: WorkflowState) -> dict:
         quote = approved_quote(state)
         if quote is None:
@@ -252,7 +368,10 @@ def build_workflow(checkpointer: SqliteSaver, ledger: RefundLedger):
             rule_version=quote.rule_version,
         )
         return record(
-            state, "prepare_operation", "已持久化退款操作与幂等键。", operation_id=operation_id
+            state,
+            "prepare_operation",
+            "已复核确认范围、证据和规则版本，并持久化退款操作与幂等键。",
+            operation_id=operation_id,
         )
 
     def submit_refund(state: WorkflowState) -> dict:
@@ -268,7 +387,11 @@ def build_workflow(checkpointer: SqliteSaver, ledger: RefundLedger):
                 "当前订单、规则或确认信息已变化，退款未提交。",
                 status="needs_evidence",
             )
-        result = ledger.submit(operation_id, simulate_timeout=state["scenario"] == "response_timeout")
+        result = ledger.submit(
+            operation_id,
+            simulate_timeout=state["scenario"] == "response_timeout",
+            simulate_uncommitted=state["scenario"] == "response_timeout_uncommitted",
+        )
         if result == "unknown":
             return record(
                 state,
@@ -285,7 +408,14 @@ def build_workflow(checkpointer: SqliteSaver, ledger: RefundLedger):
             if result == "settled"
             else "权威记录确认该操作未入账。"
         )
-        evidence = Evidence(source="模拟退款账本", detail=message)
+        evidence = Evidence(
+            source="模拟退款账本",
+            detail=message,
+            id=f"refund_ledger:{state['operation_id']}",
+            kind="refund_ledger",
+            version="ledger@1",
+            order_id=state["order"]["order_id"],
+        )
         return record(
             state,
             "reconcile_refund",
@@ -295,9 +425,11 @@ def build_workflow(checkpointer: SqliteSaver, ledger: RefundLedger):
         )
 
     graph = StateGraph(WorkflowState)
-    graph.add_node("classify_intent", classify)
+    graph.add_node("classify_intent", partial(classify, intent_classifier=intent_classifier))
     graph.add_node("clarify", clarify)
+    graph.add_node("plan_evidence", plan_evidence)
     graph.add_node("read_order", read_order)
+    graph.add_node("read_refund_history", read_refund_history)
     graph.add_node("retrieve_policy", retrieve_policy)
     graph.add_node("evaluate_policy", evaluate_policy)
     graph.add_node("await_confirmation", await_confirmation)
@@ -309,12 +441,18 @@ def build_workflow(checkpointer: SqliteSaver, ledger: RefundLedger):
     graph.add_edge(START, "classify_intent")
     graph.add_conditional_edges(
         "classify_intent",
-        lambda state: "clarify" if state["intent"] == "clarify" else "read_order",
-        ["clarify", "read_order"],
+        lambda state: "clarify" if state["intent"] == "clarify" else "plan_evidence",
+        ["clarify", "plan_evidence"],
     )
     graph.add_edge("clarify", END)
+    graph.add_edge("plan_evidence", "read_order")
     graph.add_conditional_edges(
         "read_order",
+        lambda state: "read_refund_history" if state["status"] == "processing" else END,
+        ["read_refund_history", END],
+    )
+    graph.add_conditional_edges(
+        "read_refund_history",
         lambda state: "retrieve_policy" if state["status"] == "processing" else END,
         ["retrieve_policy", END],
     )

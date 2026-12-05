@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
@@ -10,9 +11,16 @@ Scenario = Literal[
     "permission_denied",
     "threshold_boundary",
     "preorder",
+    "shipped",
+    "already_refunded",
+    "conflict_evidence",
+    "expired_approval",
+    "response_timeout_uncommitted",
 ]
 Intent = Literal["refund", "order_status", "clarify"]
 IntentSource = Literal["offline", "model", "offline_fallback"]
+ReadTool = Literal["read_order", "read_logistics", "read_refund_history", "lookup_refund_policy"]
+ShipmentStatus = Literal["not_shipped", "shipped"]
 RunStatus = Literal[
     "processing",
     "awaiting_confirmation",
@@ -25,6 +33,8 @@ RunStatus = Literal[
     "order_status",
     "needs_clarification",
     "confirmed_not_committed",
+    "already_refunded",
+    "approval_expired",
 ]
 
 DEFAULT_REQUEST = "请帮我看看这笔订单能不能退款"
@@ -53,34 +63,46 @@ class OrderSnapshot(BaseModel):
     amount_cents: int = Field(gt=0)
     paid_hours: int | None = Field(ge=0)
     product_type: Literal["standard", "preorder"] | None
-    shipment_status: Literal["not_shipped", "shipped"] | None
+    shipment_status: ShipmentStatus | None
     version: str
 
 
 class RefundPolicy(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    policy_id: str
+    rule_id: str
+    revision: int = Field(gt=0)
     version: str
     minimum_paid_hours: int = Field(ge=0)
     description: str
 
 
-class RefundQuote(BaseModel):
+class QuoteView(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    run_id: str
-    subject_id: str
     action: Literal["refund"] = "refund"
     order_id: str
     amount_cents: int = Field(gt=0)
     order_version: str
     rule_version: str
+    expires_at: datetime | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class RefundQuote(QuoteView):
+    run_id: str
+    subject_id: str
     token: str
 
 
 class Evidence(BaseModel):
     source: str
     detail: str
+    id: str | None = None
+    kind: Literal["order", "logistics", "rule", "refund_history", "refund_ledger"] | None = None
+    version: str | None = None
+    order_id: str | None = None
 
 
 class RunEvent(BaseModel):
@@ -98,8 +120,11 @@ class RunView(BaseModel):
     intent_source: IntentSource | None = None
     order: OrderSnapshot | None = None
     policy_version: str | None = None
+    policy: RefundPolicy | None = None
     evidence: list[Evidence] = Field(default_factory=list)
     events: list[RunEvent] = Field(default_factory=list)
+    read_tools: list[ReadTool] = Field(default_factory=list)
+    quote: QuoteView | None = None
     confirmation_token: str | None = None
     operation_id: str | None = None
     refund_count: int

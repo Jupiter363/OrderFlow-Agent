@@ -84,6 +84,16 @@ button:disabled { cursor: wait; opacity: .55; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px; margin: 16px 24px 0; background: var(--amber); border-radius: 8px; }
 .actions .primary { background: var(--amber-ink); }
 .actions .primary:hover:enabled { background: #623502; }
+.quote-proof {
+  margin: 12px 24px 0;
+  padding: 9px 12px;
+  background: var(--blue-tint);
+  border-radius: 6px;
+  font-size: .82rem;
+}
+.quote-proof summary { cursor: pointer; width: fit-content; font-weight: 650; color: var(--blue); }
+.quote-proof dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; margin-top: 10px; }
+.quote-proof dd { overflow-wrap: anywhere; }
 .record { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 23px; padding: 24px; }
 .record ul, .record ol { padding: 0; list-style: none; margin: 12px 0 0; }
 .record li { color: var(--muted); font-size: .83rem; line-height: 1.55; overflow-wrap: anywhere; }
@@ -92,6 +102,7 @@ button:disabled { cursor: wait; opacity: .55; }
 #trace li::before { content: ""; position: absolute; left: -4px; top: 6px; width: 7px; height: 7px; background: var(--blue); border-radius: 50%; }
 .record li strong { display: block; color: var(--ink); font-size: .81rem; }
 #evidence li { border-bottom: 1px solid var(--rule); padding-bottom: 8px; margin-bottom: 8px; }
+#evidence li small { display: block; margin-top: 2px; font-family: Consolas, monospace; font-size: .73rem; }
 .identifiers { margin-top: 12px; }
 .identifiers div + div { margin-top: 8px; }
 .identifiers dd { margin-top: 2px; font-size: .76rem; font-family: Consolas, monospace; overflow-wrap: anywhere; color: var(--muted); }
@@ -100,11 +111,12 @@ button:disabled { cursor: wait; opacity: .55; }
   .workspace { grid-template-columns: 1fr; }
   .ledger { margin-top: 15px; padding-top: 12px; }
   .scenario-note { min-height: 0; }
+  button { min-height: 44px; }
 }
 @media (max-width: 500px) {
   main { padding-inline: 14px; }
   .site-header, .case-header, .summary, .record { padding-inline: 16px; }
   .order-facts { grid-template-columns: 1fr 1fr; margin-inline: 16px; }
-  .actions, .error { margin-inline: 16px; }
+  .actions, .error, .quote-proof { margin-inline: 16px; }
   .record { grid-template-columns: 1fr; }
 }

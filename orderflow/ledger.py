@@ -80,11 +80,18 @@ class RefundLedger:
         return operation_id
 
     def submit(
-        self, operation_id: str, simulate_timeout: bool = False
+        self,
+        operation_id: str,
+        simulate_timeout: bool = False,
+        *,
+        simulate_uncommitted: bool = False,
     ) -> Literal["settled", "unknown"]:
-        """Commit the mock effect before simulating a lost response."""
+        """Simulate a reply lost before or after the provider records a refund."""
         with self._connect() as connection:
             key = self._payment_key(connection, operation_id)
+            if simulate_uncommitted:
+                return "unknown"
+
             connection.execute(
                 """
                 INSERT INTO provider_refunds (idempotency_key) VALUES (?)

@@ -28,13 +28,22 @@
         <h2 id="exercise-heading">选择练习</h2>
         <form id="exercise">
           <label for="scenario">订单场景</label>
-          <select id="scenario" name="scenario">
-            <option value="eligible">符合规则，正常退款</option>
-            <option value="response_timeout">退款已入账，响应丢失</option>
-            <option value="missing_evidence">缺少物流证据</option>
-            <option value="permission_denied">无权查看此订单</option>
-            <option value="threshold_boundary">恰好付款 48 小时</option>
-            <option value="preorder">预售商品</option>
+          <select id="scenario" name="scenario" aria-describedby="scenario-note">
+            <optgroup label="审批与对账">
+              <option value="eligible">符合规则，正常退款</option>
+              <option value="expired_approval">确认有效期已过</option>
+              <option value="response_timeout">退款已入账，响应丢失</option>
+              <option value="response_timeout_uncommitted">响应超时，退款未入账</option>
+              <option value="already_refunded">历史退款已入账</option>
+            </optgroup>
+            <optgroup label="证据、权限与规则">
+              <option value="missing_evidence">缺少物流证据</option>
+              <option value="conflict_evidence">物流证据冲突</option>
+              <option value="permission_denied">无权查看此订单</option>
+              <option value="threshold_boundary">恰好付款 48 小时</option>
+              <option value="preorder">预售商品</option>
+              <option value="shipped">订单已发货</option>
+            </optgroup>
           </select>
           <p class="scenario-note" id="scenario-note"></p>
           <label for="request">用户请求</label>
@@ -52,8 +61,8 @@
       <section class="case-panel" aria-labelledby="case-heading" aria-busy="false">
         <header class="case-header">
           <div>
-            <span class="case-label">当前任务</span>
-            <h2 id="case-heading">等待开始</h2>
+            <span class="case-label" id="run-scenario">当前任务</span>
+            <h2 id="case-heading" tabindex="-1" aria-describedby="case-status">等待开始</h2>
           </div>
           <span id="case-status" class="status" role="status">未运行</span>
         </header>
@@ -73,6 +82,11 @@
           <button type="button" class="primary" id="reconcile" hidden>查询退款状态</button>
         </section>
 
+        <details class="quote-proof" id="quote-proof" hidden>
+          <summary>查看审批凭证</summary>
+          <dl id="quote-fields"></dl>
+        </details>
+
         <div id="record" class="record" hidden>
           <section aria-labelledby="trace-heading">
             <h3 id="trace-heading">执行轨迹</h3>
@@ -82,6 +96,7 @@
             <h3 id="evidence-heading">证据与规则</h3>
             <ul id="evidence"></ul>
             <dl class="identifiers">
+              <div id="read-tools-row" hidden><dt>已调用的只读工具</dt><dd id="read-tools"></dd></div>
               <div><dt>任务 ID</dt><dd id="run-id"></dd></div>
               <div id="operation-row" hidden><dt>操作 ID</dt><dd id="operation-id"></dd></div>
             </dl>

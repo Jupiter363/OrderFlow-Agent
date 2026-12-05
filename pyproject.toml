@@ -15,6 +15,9 @@ dependencies = [
     "uvicorn>=0.35,<1",
 ]
 
+[dependency-groups]
+dev = ["pytest>=8.3,<10", "playwright>=1.50,<2"]
+
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
