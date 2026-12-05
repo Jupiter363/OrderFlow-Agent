@@ -1,0 +1,9 @@
+.git
+.venv
+.orderflow
+.env*
+**/__pycache__
+*.sqlite*
+*.db*
+dist
+build

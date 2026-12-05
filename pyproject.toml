@@ -1,0 +1,23 @@
+[project]
+name = "orderflow-agent"
+version = "0.1.0"
+description = "Runnable after-sales workflow lab for Agent 大师之路."
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "fastapi>=0.116,<1",
+    "httpx>=0.27,<1",
+    "langgraph>=1.0,<2",
+    "langgraph-checkpoint-sqlite>=3,<4",
+    "pydantic>=2.11,<3",
+    "uvicorn>=0.35,<1",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["orderflow"]

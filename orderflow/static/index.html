@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Agent 大师之路的售后订单工程练习">
+  <title>OrderFlow-Agent · 售后流程演练</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="wordmark" href="/">OrderFlow<span> / </span>Agent</a>
+    <nav aria-label="教程与源码">
+      <a href="https://jupiter-ws.cn/series/ai-agent/">Agent 大师之路</a>
+      <a href="https://github.com/Jupiter363/OrderFlow-Agent">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <header class="intro">
+      <h1>售后流程演练</h1>
+      <p>用一笔模拟订单走完规则核对、人工确认和退款对账。</p>
+    </header>
+
+    <div class="workspace">
+      <aside class="controls" aria-labelledby="exercise-heading">
+        <h2 id="exercise-heading">选择练习</h2>
+        <form id="exercise">
+          <label for="scenario">订单场景</label>
+          <select id="scenario" name="scenario">
+            <option value="eligible">符合规则，正常退款</option>
+            <option value="response_timeout">退款已入账，响应丢失</option>
+            <option value="missing_evidence">缺少物流证据</option>
+            <option value="permission_denied">无权查看此订单</option>
+            <option value="threshold_boundary">恰好付款 48 小时</option>
+            <option value="preorder">预售商品</option>
+          </select>
+          <p class="scenario-note" id="scenario-note"></p>
+          <label for="request">用户请求</label>
+          <textarea id="request" name="request" rows="3" maxlength="400" required>请帮我看看这笔订单能不能退款</textarea>
+          <button class="primary" type="submit">开始演练</button>
+        </form>
+
+        <section class="ledger" aria-labelledby="ledger-heading">
+          <h2 id="ledger-heading">模拟退款账本</h2>
+          <p><output id="refund-count" aria-live="polite">0</output><span>次退款入账</span></p>
+          <small>每次演练使用独立账本。</small>
+        </section>
+      </aside>
+
+      <section class="case-panel" aria-labelledby="case-heading" aria-busy="false">
+        <header class="case-header">
+          <div>
+            <span class="case-label">当前任务</span>
+            <h2 id="case-heading">等待开始</h2>
+          </div>
+          <span id="case-status" class="status" role="status">未运行</span>
+        </header>
+        <p class="error" id="error" role="alert" hidden></p>
+        <p class="summary" id="summary">运行一个场景后，这里会显示证据、处理状态和执行轨迹。</p>
+
+        <dl class="order-facts" id="order-facts" hidden>
+          <div><dt>实付</dt><dd id="amount"></dd></div>
+          <div><dt>付款时长</dt><dd id="paid"></dd></div>
+          <div><dt>商品类型</dt><dd id="product"></dd></div>
+          <div><dt>发货状态</dt><dd id="shipping"></dd></div>
+        </dl>
+
+        <section id="actions" class="actions" aria-label="下一步操作" hidden>
+          <button type="button" class="primary" id="approve" hidden>确认退款</button>
+          <button type="button" class="secondary" id="reject" hidden>拒绝退款</button>
+          <button type="button" class="primary" id="reconcile" hidden>查询退款状态</button>
+        </section>
+
+        <div id="record" class="record" hidden>
+          <section aria-labelledby="trace-heading">
+            <h3 id="trace-heading">执行轨迹</h3>
+            <ol id="trace"></ol>
+          </section>
+          <section aria-labelledby="evidence-heading">
+            <h3 id="evidence-heading">证据与规则</h3>
+            <ul id="evidence"></ul>
+            <dl class="identifiers">
+              <div><dt>任务 ID</dt><dd id="run-id"></dd></div>
+              <div id="operation-row" hidden><dt>操作 ID</dt><dd id="operation-id"></dd></div>
+            </dl>
+          </section>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
