@@ -120,6 +120,7 @@ class RunView(BaseModel):
     intent_source: IntentSource | None = None
     order: OrderSnapshot | None = None
     policy_version: str | None = None
+    responsibility: Literal["merchant"] | None = None
     policy: RefundPolicy | None = None
     evidence: list[Evidence] = Field(default_factory=list)
     events: list[RunEvent] = Field(default_factory=list)

@@ -108,6 +108,7 @@ def desktop(page, base):
     start(page, "eligible")
     state(page, "等待人工确认", 0)
     expect(page.locator("#amount")).to_contain_text("129.00")
+    expect(page.locator("#summary")).to_contain_text("责任方为商家")
     expect(page.locator("#shipping")).to_have_text("未发货")
     expect(page.locator("#evidence")).to_contain_text("refund-cn@18#R001")
     expect(page.locator("#quote-proof")).to_be_visible()

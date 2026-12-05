@@ -6,15 +6,17 @@ from tempfile import TemporaryDirectory
 from fastapi import HTTPException
 from pydantic import BaseModel, ValidationError
 
-from orderflow.models import Confirmation, StartRun
+from orderflow.core_tools import BUYER_ID, ORDER_ID
+from orderflow.models import Confirmation, RunView, StartRun
 
 from .evaluation import open_lab
+from .ticket_store import CaseNotReady, TicketStore
 
 
 LABS = {
     "runtime-contract": (
         "运行时契约与退款边界",
-        "用隔离的 SQLite 练习请求校验、订单权限、逐次确认凭据和只读路由。",
+        "用隔离的 SQLite 练习请求校验、订单权限、逐次确认凭据和证据不足时的工单转交。",
     )
 }
 
@@ -28,6 +30,16 @@ def validation_errors(model: type[BaseModel], payload: dict) -> list[dict]:
             for entry in error.errors(include_input=False, include_context=False, include_url=False)
         ]
     return []
+
+
+def handoff_result(store: TicketStore, buyer_id: str, order_id: str, run: RunView) -> str:
+    try:
+        store.open_case(buyer_id=buyer_id, order_id=order_id, run=run)
+    except PermissionError:
+        return "scope_denied"
+    except CaseNotReady:
+        return "not_ready"
+    return "opened"
 
 
 def run_lab(lab_id: str) -> dict:
@@ -44,6 +56,7 @@ def run_lab(lab_id: str) -> dict:
             first = lab.create_run(StartRun())
             second = lab.create_run(StartRun())
             readonly = lab.create_run(StartRun(request="这笔订单发货了吗"))
+            unresolved = lab.create_run(StartRun(scenario="missing_evidence"))
 
             conflict_code = None
             if second.confirmation_token:
@@ -56,7 +69,22 @@ def run_lab(lab_id: str) -> dict:
                     conflict_code = error.status_code
             after = lab.get_run(first.run_id)
             other_after = lab.get_run(second.run_id)
-            runs = (denied, after, other_after, readonly)
+            ticket_path = Path(directory) / "mock-tickets.sqlite3"
+            tickets = TicketStore(ticket_path)
+            denials = {
+                "unauthorized_buyer": handoff_result(tickets, "demo-other-buyer", ORDER_ID, unresolved),
+                "unrelated_order": handoff_result(tickets, BUYER_ID, "ORD-OTHER", unresolved),
+                "eligible_run": handoff_result(tickets, BUYER_ID, ORDER_ID, after),
+                "permission_denied_run": handoff_result(tickets, BUYER_ID, ORDER_ID, denied),
+            }
+            initial_ticket_count = tickets.count()
+            ticket = tickets.open_case(buyer_id=BUYER_ID, order_id=ORDER_ID, run=unresolved)
+            retry = TicketStore(ticket_path).open_case(
+                buyer_id=BUYER_ID, order_id=ORDER_ID, run=unresolved
+            )
+            ticket_count = tickets.count()
+            unresolved_after = lab.get_run(unresolved.run_id)
+            runs = (denied, after, other_after, readonly, unresolved_after)
             ledger_empty = all(
                 lab.ledger.lookup(run.run_id) is None and lab.ledger.count(run.run_id) == 0
                 for run in runs
@@ -107,6 +135,19 @@ def run_lab(lab_id: str) -> dict:
             and readonly.quote is None
             and readonly.confirmation_token is None
         ),
+        "case_handoff_is_scoped": initial_ticket_count == 0 and denials == {
+            "unauthorized_buyer": "scope_denied",
+            "unrelated_order": "scope_denied",
+            "eligible_run": "not_ready",
+            "permission_denied_run": "scope_denied",
+        },
+        "case_handoff_keeps_evidence": (
+            unresolved_after.status == "needs_evidence"
+            and ticket.order_id == ORDER_ID
+            and bool(ticket.evidence_ids)
+            and ticket.evidence_ids == tuple(item.id for item in unresolved.evidence if item.id)
+        ),
+        "repeated_handoff_uses_one_ticket": ticket == retry and ticket_count == 1,
         "no_ledger_operation_or_effect": ledger_empty and all(
             run.operation_id is None and run.refund_count == 0 for run in runs
         ),
@@ -132,12 +173,23 @@ def run_lab(lab_id: str) -> dict:
                 "read_tools": readonly.read_tools,
                 "trace": [event.node for event in readonly.events],
             },
+            "case_handoff": {
+                "ticket_id": ticket.ticket_id,
+                "repeat_ticket_id": retry.ticket_id,
+                "order_id": ticket.order_id,
+                "source_run_status": unresolved_after.status,
+                "evidence_ids": list(ticket.evidence_ids),
+                "ticket_count": ticket_count,
+                "refund_effect_count": unresolved_after.refund_count,
+                "rejected_handoffs": denials,
+            },
             "harness": [
                 "Pydantic 请求校验",
                 "LangGraph 意图路由",
                 "订单范围与只读工具校验",
                 "按运行实例保存退款方案并等待确认",
                 "确认后才有权准备账本操作",
+                "事实不足时可显式转交模拟工单并保留证据引用",
             ],
             "scope": "使用临时 SQLite 和本地虚构订单，报告的是运行时服务层结果。",
         },

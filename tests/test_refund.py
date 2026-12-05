@@ -84,6 +84,7 @@ def test_unknown_response_is_reconciled_by_operation(
 def test_approval_and_replay(client):
     run = start(client, "eligible")
     quote = run["quote"]
+    assert run["responsibility"] == "merchant"
     assert quote["amount_cents"] == 12900
     assert quote["order_id"] == "ORD-A1B2C3D4"
     assert quote["rule_version"] == "refund-cn@18#R001"

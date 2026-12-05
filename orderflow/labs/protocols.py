@@ -5,6 +5,7 @@ from importlib.resources import files
 import json
 from secrets import token_urlsafe
 import sys
+from time import perf_counter
 from uuid import uuid4
 
 from httpx import ASGITransport, AsyncBaseTransport, AsyncClient, ReadTimeout, Request, Response
@@ -119,12 +120,15 @@ class LostReplyTransport(AsyncBaseTransport):
     def __init__(self, target: ASGITransport):
         self.target = target
         self.original_task_id: str | None = None
+        self.provider_elapsed_ms = 0.0
 
     async def handle_async_request(self, request: Request) -> Response:
+        started = perf_counter()
         response = await self.target.handle_async_request(request)
         # Record the server's task ID for the exercise assertion only. The
         # coordinator receives a timeout, not this observation.
         data = json.loads(await response.aread())
+        self.provider_elapsed_ms = round((perf_counter() - started) * 1000, 3)
         self.original_task_id = data["result"]["task"]["id"]
         await response.aclose()
         raise ReadTimeout("模拟委派响应丢失。", request=request)
@@ -157,13 +161,17 @@ def request_payload(method: str, params: dict) -> dict:
 
 
 async def run_a2a() -> dict:
+    baseline_started = perf_counter()
+    expected = canonical_evidence()
+    baseline_ms = round((perf_counter() - baseline_started) * 1000, 3)
+
     token = token_urlsafe(24)
     provider = create_app(token)
     headers = {"Authorization": f"Bearer {token}", "A2A-Version": VERSION}
     endpoint = f"{PROVIDER_URL}/a2a"
-    expected = canonical_evidence()
     dispatch_id = str(uuid4())
 
+    split_started = perf_counter()
     async with AsyncClient(transport=ASGITransport(app=provider), base_url=PROVIDER_URL) as client:
         response = await client.get(CARD_PATH)
         response.raise_for_status()
@@ -172,9 +180,6 @@ async def run_a2a() -> dict:
             {"url": endpoint, "protocolBinding": "JSONRPC", "protocolVersion": VERSION}
         ] or [skill["id"] for skill in card["skills"]] != [SKILL_ID]:
             raise RuntimeError("策略 Agent 卡不在本地课程信任范围。")
-        unauthorized = await client.post(
-            endpoint, json=request_payload("SendMessage", dispatch_params(dispatch_id, expected.fact_ref))
-        )
 
     lost_reply = LostReplyTransport(ASGITransport(app=provider))
     timed_out = False
@@ -199,14 +204,25 @@ async def run_a2a() -> dict:
         lookup.raise_for_status()
         queried = lookup.json()
         task = queried["result"]
+        artifact = task["artifacts"][0]
+        evidence = PolicyEvidence.model_validate(artifact["parts"][0]["data"])
+        split_ms = round((perf_counter() - split_started) * 1000, 3)
+
+        unauthorized = await client.post(
+            endpoint,
+            headers={"Authorization": ""},
+            json=request_payload("SendMessage", dispatch_params(dispatch_id, expected.fact_ref)),
+        )
         changed = await client.post(
             endpoint,
             json=request_payload("SendMessage", dispatch_params(dispatch_id, expected.fact_ref + "-stale")),
         )
         unsupported = await client.post(endpoint, json=request_payload("CreateRefund", {}))
 
-    artifact = task["artifacts"][0]
-    evidence = PolicyEvidence.model_validate(artifact["parts"][0]["data"])
+    provider_completed = task["status"]["state"] == "TASK_STATE_COMPLETED"
+    same_evidence = evidence == expected
+    fact_input = {"fact_ref": expected.fact_ref, "order_version": expected.order_version}
+    read_tools = ["FixtureReadTools.read_order", "FixtureReadTools.lookup_refund_policy"]
     return {
         "checks": {
             "approved_card": card["name"] == "OrderFlow Policy Agent",
@@ -215,10 +231,11 @@ async def run_a2a() -> dict:
             "same_dispatch_same_task": task_id == lost_reply.original_task_id == task["id"]
             and replayed["id"] == request["id"]
             and queried["id"] == get_request["id"],
-            "completed_from_get_task": task["status"]["state"] == "TASK_STATE_COMPLETED",
+            "completed_from_get_task": provider_completed,
             "changed_fact_rejected": changed.json().get("error", {}).get("code") == -32602,
-            "read_only_evidence": evidence == expected and evidence.capability == "read-only"
+            "read_only_evidence": same_evidence and evidence.capability == "read-only"
             and unsupported.json().get("error", {}).get("code") == -32601,
+            "baseline_and_split_evidence_match": same_evidence,
         },
         "details": {
             "transport": "本地 ASGI HTTP JSON-RPC",
@@ -229,5 +246,41 @@ async def run_a2a() -> dict:
             "artifact_id": artifact["artifactId"],
             "policy_evidence": evidence.model_dump(),
             "persistence": "同一次实验内在内存保存任务。独立网络进程可通过 uvicorn 启动。",
+            "comparison": {
+                "same_evidence": same_evidence,
+                "local_evaluator_ms": baseline_ms,
+                "split_end_to_end_ms": split_ms,
+                "observed_extra_ms": round(split_ms - baseline_ms, 3),
+                "timing_scope": "单次本地计时。分工路径包含发现、授权委派、超时恢复和证据校验。",
+                "roles": [
+                    {
+                        "role": "单代理基线",
+                        "input": fact_input,
+                        "output": expected.model_dump(),
+                        "tools": read_tools,
+                        "elapsed_ms": baseline_ms,
+                        "failure": None,
+                        "contribution": "读取权威订单版本和规则，供证据一致性比较。",
+                    },
+                    {
+                        "role": "协调器",
+                        "input": {**fact_input, "dispatch_id": dispatch_id},
+                        "output": {"task_id": task_id, "validated_evidence": same_evidence},
+                        "tools": ["Agent Card", "SendMessage", "SendMessage 重试", "GetTask"],
+                        "elapsed_ms": split_ms,
+                        "failure": "首次委派响应丢失，已恢复。" if timed_out else None,
+                        "contribution": "检查 Agent 卡，沿用委派编号恢复并复核版本化证据。",
+                    },
+                    {
+                        "role": "策略 Agent",
+                        "input": {**fact_input, "dispatch_id": dispatch_id},
+                        "output": {"task_id": task_id, "artifact_id": artifact["artifactId"], "rule_version": evidence.rule_version},
+                        "tools": read_tools,
+                        "elapsed_ms": lost_reply.provider_elapsed_ms,
+                        "failure": None if provider_completed else task["status"]["state"],
+                        "contribution": "仅生成只读政策证据。耗时覆盖首次委派在服务端的处理及响应生成。",
+                    },
+                ],
+            },
         },
     }

@@ -2,7 +2,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from secrets import compare_digest, token_urlsafe
-from typing import Any, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -44,6 +44,7 @@ class WorkflowState(TypedDict):
     read_tools: NotRequired[list[ReadTool]]
     evidence_conflict: NotRequired[bool]
     policy_version: NotRequired[str]
+    responsibility: NotRequired[Literal["merchant"]]
     policy: NotRequired[dict]
     quote: NotRequired[dict]
     confirmation: NotRequired[dict]
@@ -267,8 +268,9 @@ def evaluate_policy(state: WorkflowState) -> dict:
     return record(
         state,
         "evaluate_policy",
-        "规则核验通过。请确认退款方案，确认前退款写入数为 0。",
+        "符合 R001，责任方为商家。请确认退款方案，确认前退款写入数为 0。",
         status="awaiting_confirmation",
+        responsibility="merchant",
         quote=quote.model_dump(mode="json"),
     )
 

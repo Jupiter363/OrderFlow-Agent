@@ -119,6 +119,11 @@ def run_lab(lab_id: str) -> dict:
                 "historical_lookup_differs": [rule.revision for _, rule in historical] == ["refund-cn@17#R001"],
                 "rule_matches_workflow": bool(current) and current[0][1].revision == complete.policy_version,
                 "evidence_ids_resolve": bool(quote_evidence) and quote_evidence <= evidence_ids,
+                "culpable_merchant_before_confirmation": (
+                    complete.responsibility == "merchant"
+                    and complete.status == "awaiting_confirmation"
+                    and complete.refund_count == 0
+                ),
                 "preorder_rule_is_separate": [rule.revision for _, rule in preorder] == ["refund-cn@18#R007"],
                 "missing_order_has_no_path": not rule_paths("ORD-ABSENT", category, date(2026, 12, 5)),
             },
