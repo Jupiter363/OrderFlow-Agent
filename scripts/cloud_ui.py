@@ -1,8 +1,11 @@
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
+import sys
+from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -10,15 +13,19 @@ from urllib.request import urlopen
 from playwright.sync_api import expect, sync_playwright
 
 
-BASE = "http://127.0.0.1:8100"
 ARTIFACTS = Path("qa-evidence")
 ARTIFACTS.mkdir(exist_ok=True)
 RESULTS = []
 ERRORS = []
+LAB_IDS = {
+    "runtime-contract", "prompt-contract", "paradigms", "mcp-tools", "memory",
+    "rule-evidence", "plan-verifier", "a2a-handoff", "tool-sft", "eval-trace",
+    "release-recovery",
+}
 
 
 @contextmanager
-def server(data_dir):
+def server(data_dir, port):
     settings = {
         key: value for key, value in os.environ.items()
         if not key.startswith("ORDERFLOW_MODEL_")
@@ -26,22 +33,22 @@ def server(data_dir):
     settings["ORDERFLOW_DATA_DIR"] = str(data_dir)
     with (ARTIFACTS / "server.log").open("a", encoding="utf-8") as log:
         process = subprocess.Popen(
-            [".venv/bin/python", "-m", "uvicorn", "orderflow.api:app",
-             "--host", "127.0.0.1", "--port", "8100"],
+            [sys.executable, "-m", "uvicorn", "orderflow.api:app",
+             "--host", "127.0.0.1", "--port", str(port)],
             env=settings, stdout=log, stderr=subprocess.STDOUT,
         )
         try:
             stop = monotonic() + 25
             while monotonic() < stop and process.poll() is None:
                 try:
-                    with urlopen(BASE, timeout=1) as response:
-                        if response.status == 200:
+                    with urlopen(f"http://127.0.0.1:{port}/", timeout=1) as response:
+                        if response.status == 200 and process.poll() is None:
                             break
                 except URLError:
                     sleep(.25)
             else:
                 raise RuntimeError("OrderFlow did not become ready. See server.log.")
-            yield
+            yield process.pid
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -64,11 +71,13 @@ def observe(page, label):
     ))
 
 
-def layout(page, label):
-    assert page.url == BASE + "/"
-    expect(page).to_have_title("OrderFlow-Agent · 售后流程演练")
-    expect(page.get_by_role("heading", name="售后流程演练")).to_be_visible()
-    expect(page.get_by_role("button", name="开始演练")).to_be_visible()
+def layout(page, label, base, *, labs=False):
+    path, title = ("/static/labs.html", "课程实验") if labs else ("/", "售后流程演练")
+    expect(page).to_have_url(base + path)
+    expect(page).to_have_title("OrderFlow-Agent · " + title)
+    expect(page.get_by_role("heading", name=title)).to_be_visible()
+    if not labs:
+        expect(page.get_by_role("button", name="开始演练")).to_be_visible()
     expect(page.locator("vite-error-overlay, nextjs-portal, #webpack-dev-server-client-overlay")).to_have_count(0)
     dimensions = page.evaluate("() => ({viewport: innerWidth, document: document.documentElement.scrollWidth})")
     assert dimensions["document"] <= dimensions["viewport"], (label, dimensions)
@@ -90,10 +99,10 @@ def evidence(page, name, full=True):
     page.screenshot(path=str(ARTIFACTS / name), full_page=full)
 
 
-def desktop(page):
+def desktop(page, base):
     observe(page, "desktop")
-    page.goto(BASE)
-    layout(page, "desktop 1440x1000")
+    page.goto(base)
+    layout(page, "desktop 1440x1000", base)
     evidence(page, "01-desktop-initial.png", full=False)
 
     start(page, "eligible")
@@ -154,12 +163,65 @@ def desktop(page):
     start(page, "eligible")
     state(page, "待澄清请求", 0)
     RESULTS.append("ambiguous intent: clarification shown")
+    desktop_labs(page, base)
 
 
-def mobile(page):
+def open_labs(page, base, label):
+    link = page.get_by_role("link", name="课程实验", exact=True)
+    expect(link).to_have_attribute("href", "/static/labs.html")
+    with page.expect_response(
+        lambda response: response.url == base + "/api/labs" and response.request.method == "GET"
+    ) as catalog:
+        link.click()
+    assert catalog.value.ok
+    descriptors = catalog.value.json()
+    assert len(descriptors) == len(LAB_IDS)
+    assert {lab["id"] for lab in descriptors} == LAB_IDS
+    expect(page.locator("#lab-list button[data-lab-id]")).to_have_count(len(LAB_IDS))
+    layout(page, label, base, labs=True)
+    return descriptors
+
+
+def run_lab(page, base, lab, *, keyboard=False):
+    button = page.locator(f'#lab-list [data-lab-id="{lab["id"]}"]')
+    with page.expect_response(lambda response: (
+        response.url == f'{base}/api/labs/{lab["id"]}/run'
+        and response.request.method == "POST"
+    )) as run:
+        if keyboard:
+            button.focus()
+            page.keyboard.press("Enter")
+        else:
+            button.click()
+    assert run.value.ok, (lab["id"], run.value.status)
+    result = run.value.json()
+    assert result["id"] == lab["id"] and result["passed"] is True, result
+    assert result["checks"] and all(check is True for check in result["checks"].values()), result
+    expect(page.locator("#lab-result")).to_be_visible()
+    expect(page.locator("#lab-status")).to_have_text("通过")
+    expect(page.locator("#lab-result-title")).to_have_text(lab["title"])
+    expect(page.locator("#lab-error")).to_be_hidden()
+    expect(page.locator("#lab-checks li[data-passed=true]")).to_have_count(len(result["checks"]))
+    expect(page.locator("#lab-checks li[data-passed=false]")).to_have_count(0)
+    page.locator("#lab-details summary").click()
+    output = page.locator("#lab-output")
+    expect(output).to_be_visible()
+    assert json.loads(output.text_content()) == result["details"]
+    RESULTS.append(f'{lab["id"]}: all {len(result["checks"])} checks passed and details rendered')
+
+
+def desktop_labs(page, base):
+    descriptors = open_labs(page, base, "desktop course labs")
+    evidence(page, "05-desktop-labs.png", full=False)
+    for lab in descriptors:
+        run_lab(page, base, lab)
+    evidence(page, "06-desktop-lab-result.png")
+
+
+def mobile(page, base, restart_server):
     observe(page, "mobile")
-    page.goto(BASE)
-    layout(page, "mobile 390x844")
+    page.goto(base)
+    layout(page, "mobile 390x844", base)
     start(page, "response_timeout")
     expect(page.locator("#approve")).to_be_in_viewport()
     expect(page.locator("#case-heading")).to_be_focused()
@@ -172,6 +234,8 @@ def mobile(page):
     run = page.locator("#run-id").text_content()
     assert operation and run
     evidence(page, "03-mobile-pending.png")
+    old_pid, new_pid = restart_server()
+    assert old_pid is not None and old_pid != new_pid
     page.reload()
     state(page, "待对账", 1)
     expect(page.locator("#run-id")).to_have_text(run)
@@ -180,19 +244,49 @@ def mobile(page):
     state(page, "退款已核对", 1)
     expect(page.locator("#operation-id")).to_have_text(operation)
     expect(page.locator("#trace")).to_contain_text("reconcile_refund")
-    layout(page, "mobile after reconciliation")
+    layout(page, "mobile after reconciliation", base)
     evidence(page, "04-mobile-settled.png")
-    RESULTS.append("response timeout: pending after provider effect, refresh restores same run, reconcile preserves exactly 1 refund")
+    RESULTS.append(
+        "response timeout: real server restart restores same run and operation, "
+        "reconcile preserves exactly 1 refund"
+    )
+    descriptors = open_labs(page, base, "mobile course labs")
+    lab = next(item for item in descriptors if item["id"] == "runtime-contract")
+    run_lab(page, base, lab, keyboard=True)
+    layout(page, "mobile course lab result", base, labs=True)
+    evidence(page, "07-mobile-lab-result.png")
+    # The details disclosure is interactive, so test focus again on a fresh run.
+    page.get_by_role("button", name="重新运行", exact=True).press("Enter")
+    expect(page.locator("#lab-result-title")).to_be_focused()
+    expect(page.locator("#lab-result-title")).to_be_in_viewport()
+    expect(page.locator("#lab-status")).to_have_text("通过")
+    page.get_by_role("button", name="返回实验列表", exact=True).press("Enter")
+    expect(page.locator('#lab-list [data-lab-id="runtime-contract"]')).to_be_focused()
+    RESULTS.append("mobile course lab: keyboard execution, result focus and return to the lab button")
 
 
 def main():
-    from tempfile import TemporaryDirectory
-    with TemporaryDirectory() as data_dir, server(data_dir), sync_playwright() as browser_api:
+    # Use an unused port so the acceptance server cannot hit a normal demo preview.
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    with TemporaryDirectory() as data_dir, ExitStack() as processes, sync_playwright() as browser_api:
+        pid = None
+
+        def restart_server():
+            nonlocal pid
+            previous = pid
+            processes.close()
+            pid = processes.enter_context(server(data_dir, port))
+            return previous, pid
+
+        restart_server()
         browser = browser_api.chromium.launch()
         print(f"Chromium {browser.version}", flush=True)
         for label, check, width, height in (
-            ("desktop", desktop, 1440, 1000),
-            ("mobile", mobile, 390, 844),
+            ("desktop", lambda page: desktop(page, base), 1440, 1000),
+            ("mobile", lambda page: mobile(page, base, restart_server), 390, 844),
         ):
             page = browser.new_page(viewport={"width": width, "height": height},
                                     is_mobile=label == "mobile", has_touch=label == "mobile",

@@ -12,6 +12,7 @@ from typing import Literal
 from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import BaseModel
 
+from orderflow.intent import IntentDecision, offline_intent
 from orderflow.ledger import RefundLedger
 from orderflow.models import DEFAULT_REQUEST, Confirmation, Intent, RunStatus, Scenario, StartRun
 
@@ -38,7 +39,10 @@ def open_lab(data_dir: Path):
 
     ledger = RefundLedger(data_dir / "refunds.sqlite3")
     with SqliteSaver.from_conn_string(str(data_dir / "checkpoints.sqlite3")) as checkpointer:
-        yield OrderFlowLab(checkpointer, ledger)
+        yield OrderFlowLab(
+            checkpointer, ledger,
+            intent_classifier=lambda text: IntentDecision(intent=offline_intent(text), source="offline"),
+        )
 
 
 def run_case(lab, case: Case) -> dict:
@@ -110,12 +114,9 @@ def evaluate(baseline: dict | None = None) -> dict:
 
 
 def run_lab(lab_id: str) -> dict:
-    from orderflow.labs.runtime_config import use_offline_lab
-
     if lab_id not in LABS:
         raise KeyError(lab_id)
-    with use_offline_lab():
-        report = evaluate()
+    report = evaluate()
     return {
         "checks": {
             "versioned_cases_present": report["total"] == 15,
@@ -131,8 +132,6 @@ def run_lab(lab_id: str) -> dict:
 
 
 def main() -> int:
-    from orderflow.labs.runtime_config import use_offline_lab
-
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, help="A previous eval-v1 report")
     parser.add_argument("--out", type=Path, help="Write the JSON report here")
@@ -140,8 +139,7 @@ def main() -> int:
     baseline = json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline else None
     if baseline is not None and baseline.get("dataset") != "orderflow-eval@1":
         parser.error("--baseline must use orderflow-eval@1")
-    with use_offline_lab():
-        report = evaluate(baseline)
+    report = evaluate(baseline)
     data = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

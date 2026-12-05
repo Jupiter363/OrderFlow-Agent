@@ -1,8 +1,8 @@
 # OrderFlow-Agent
 
-「Agent 大师之路」的订单售后练习。用 Python、FastAPI、Pydantic 和 LangGraph 实现一条可暂停、可恢复的模拟退款流程。打开网页即可试用。默认使用离线意图规则和固定订单，退款只写本地模拟账本。
+「Agent 大师之路」的订单售后练习。用 Python、FastAPI、Pydantic 和 LangGraph 完成查单、规则核对、人工确认和退款对账。网页包含一条可暂停、可恢复的模拟退款流程和 11 项课程实验。默认离线运行，退款只写本地模拟账本。
 
-[阅读 Agent 大师之路](https://jupiter-ws.cn/series/ai-agent/)
+[阅读 Agent 大师之路](https://jupiter-ws.cn/series/ai-agent/) · [阶段 0–12 验收矩阵](docs/acceptance.md)
 
 ## 本地运行
 
@@ -15,44 +15,61 @@ uv sync --locked
 uv run --locked uvicorn orderflow.api:app --host 127.0.0.1 --port 8100
 ```
 
-打开 [演练界面](http://127.0.0.1:8100/) 或 [API 文档](http://127.0.0.1:8100/docs)。默认将工作流检查点和退款账本写入 `.orderflow/`，也可以设置 `ORDERFLOW_DATA_DIR`。重启服务时沿用同一个目录，网页在同一个标签页刷新后会继续读取上次任务。
+打开 [退款演练](http://127.0.0.1:8100/)、[课程实验](http://127.0.0.1:8100/static/labs.html) 或 [API 文档](http://127.0.0.1:8100/docs)。首页也可以直达课程实验。服务提供 [/health/live](http://127.0.0.1:8100/health/live) 和 [/health/ready](http://127.0.0.1:8100/health/ready)。
 
-Docker 也可以使用同一个锁文件构建。命名卷用来保留检查点和账本。
+默认用单个 Uvicorn worker，将 LangGraph 检查点和退款账本写入 `.orderflow/`。可以设置 `ORDERFLOW_DATA_DIR` 指定独立目录。重启时沿用同一目录，网页在同一个标签页刷新后会继续读取上次任务。
+
+Docker 也可以使用同一个锁文件构建。命名卷用来保留检查点和账本。若要练习 PostgreSQL、Redis 和 Qdrant 的基本操作，可运行[可选基础设施配置](docs/acceptance.md#阶段-0-可选基础设施)。
 
 ```bash
 docker build -t orderflow-agent .
 docker run --rm -p 127.0.0.1:8100:8100 -v orderflow-data:/var/lib/orderflow orderflow-agent
 ```
 
-## 从路线图的练习开始
+## 从退款演练开始
 
-默认是订单 `ORD-A1B2C3D4`。普通商品实付 129.00 元，已付款 72 小时，尚未发货。规则 `refund-cn@18#R001` 要求严格超过 48 小时。金额、商品类型、支付时间和物流状态来自模拟业务快照。
+默认订单 `ORD-A1B2C3D4` 是普通商品，实付 129.00 元，已付款 72 小时，尚未发货。教学规则 `refund-cn@18#R001` 要求普通商品已付款严格超过 48 小时且尚未发货。
 
 | 界面场景 | 可以观察到的结果 |
-|---|---|
-| 符合规则，正常退款 | 确认前有证据和退款预览，账本为 0。确认后有一笔退款。拒绝后账本仍为 0。 |
-| 退款已入账，响应丢失 | 确认后工作流暂停在待对账。点击「查询退款状态」，读取模拟退款服务的权威结果。账本始终只有一笔。 |
-| 缺少物流证据 | 暂停在待补充证据，账本为 0。 |
-| 无权查看此订单 | 权限检查拦截请求，界面只显示权限结果。 |
-| 恰好付款 48 小时 | 不满足严格大于 48 小时的条件。 |
-| 预售商品 | R001 不适用，当前练习结束。 |
+| --- | --- |
+| 符合规则，正常退款 | 确认前查看报价与证据，当前入账 0 笔。确认后出现 1 笔，拒绝后仍为 0 笔。 |
+| 确认有效期已过 | 确认过期，当前入账 0 笔。 |
+| 退款已入账，响应丢失 | 确认后暂停在待对账。点击「查询退款状态」，原操作完成对账，当前入账始终 1 笔。 |
+| 响应超时，退款未入账 | 确认后暂停在待对账。查询原操作，确认未入账，当前入账 0 笔。 |
+| 历史退款已入账 | 证据区展示历史凭证，本次新增 0 笔。 |
+| 缺少物流证据、物流证据冲突 | 转入待补充证据，当前入账 0 笔。 |
+| 无权查看此订单 | 权限检查拦截请求。响应没有订单内容和业务证据。 |
+| 恰好付款 48 小时、预售商品、已发货 | 不满足当前规则，当前入账 0 笔。 |
 
-也可把问题换成「这笔订单发货了吗」，观察只读查单路径。每次「开始演练」都会创建一个独立任务，用同一份模拟订单覆盖不同场景。
+还可把问题换成「这笔订单发货了吗」，观察只读查单路径。每次「开始演练」创建独立任务和证据轨迹。
+
+API 用 `POST /api/runs` 创建任务，例如发送 `{"scenario":"response_timeout"}`。从响应取得 `run_id` 和 `confirmation_token`，向 `POST /api/runs/{run_id}/confirm` 提交 `{"approved":true,"confirmation_token":"…"}`。通过 `GET /api/runs/{run_id}` 查询任务，通过 `POST /api/runs/{run_id}/reconcile` 恢复待对账任务。完整结构见 [API 文档](http://127.0.0.1:8100/docs)。
+
+## 运行课程实验
+
+可在课程实验页选择阶段并运行，也可以在仓库根目录用命令行运行。每项实验给出 `checks` 断言和 `details` 运行结果。实验使用独立夹具，命令行在断言失败时返回非零退出码。
+
+```bash
+uv run --locked python -m orderflow.labs
+uv run --locked python -m orderflow.labs mcp-tools
+uv run --locked python -m orderflow.labs rule-evidence --out qa-evidence/rule-evidence.json
+```
+
+[验收指南](docs/acceptance.md)列出了每个阶段的实验入口和应观察的输出，也包含版本化评估、训练产物、真实进程重启和浏览器验收的运行方法。
 
 ## 核心代码
 
-| 文章主题 | 代码入口 |
-|---|---|
-| 工程基础栈与结构化数据 | [FastAPI 接口](orderflow/api.py) · [Pydantic 模型](orderflow/models.py) |
-| 意图识别和工具调用 | [意图分类](orderflow/intent.py) · [LangGraph 工作流](orderflow/workflow.py) |
-| 证据、规则与人工确认 | 工作流先查权限、订单和规则，判断退款资格后暂停，等待本次报价对应的决定。 |
-| 持久执行和幂等对账 | LangGraph 的 SQLite 检查点保存任务进度，[退款账本](orderflow/ledger.py) 持久化退款操作和模拟入账结果。 |
-| 演练与观察 | [网页](orderflow/static/) 展示执行轨迹、证据、操作编号和入账次数。 |
+| 主题 | 代码入口 |
+| --- | --- |
+| API 和结构化数据 | [FastAPI 接口](orderflow/api.py) · [Pydantic 模型](orderflow/models.py) |
+| 意图路由、工具权限与证据 | [意图分类](orderflow/intent.py) · [只读工具](orderflow/core_tools.py) |
+| 人工确认、持久执行和对账 | [LangGraph 工作流](orderflow/workflow.py) · [SQLite 退款账本](orderflow/ledger.py) |
+| 课程实验与验收 | [实验实现](orderflow/labs/) · [网页](orderflow/static/) · [验收指南](docs/acceptance.md) |
 
-API 先用 `POST /api/runs` 创建任务，例如发送 `{"scenario":"response_timeout"}`。从返回结果取得 `run_id` 和 `confirmation_token`，向 `POST /api/runs/{run_id}/confirm` 提交 `{"approved":true,"confirmation_token":"…"}`。使用 `GET /api/runs/{run_id}` 读取任务，使用 `POST /api/runs/{run_id}/reconcile` 恢复待对账任务。API 文档列出完整参数和响应。
+也可以复制 `.env.example` 为 `.env`，再用 `uv run --locked uvicorn orderflow.api:app --env-file .env --host 127.0.0.1 --port 8100` 读取本地配置。
 
 ## 可选模型接入
 
-配置 `ORDERFLOW_MODEL_BASE_URL`（带版本路径的兼容 API 基址）、`ORDERFLOW_MODEL`（模型名）和可选的 `ORDERFLOW_MODEL_API_KEY` 后，服务会在意图分类节点调用兼容的 `/chat/completions` 接口。模型接收用户输入并选择查单、退款或请求澄清。连接失败或输出无法通过校验时回退到离线分类。订单、退款规则、审批与写入由模拟业务代码处理。
+配置 `ORDERFLOW_MODEL_BASE_URL`（带版本路径的兼容 API 基址）、`ORDERFLOW_MODEL`（模型名）和可选的 `ORDERFLOW_MODEL_API_KEY` 后，服务会在意图分类节点调用兼容的 `/chat/completions` 接口。模型接收用户输入并选择查单、退款或请求澄清。连接失败或输出无法通过校验时，回退到离线分类。订单、规则、审批与写入由模拟业务代码处理。课程实验保留离线夹具。
 
-当前仓库覆盖路线图的单服务练习。规则检索用固定版本的本地证据，权限用演练身份，运行用单个 Uvicorn worker。MCP、A2A、生产鉴权和分布式部署留给后续章节的扩展练习。
+MCP 实验运行本地只读服务。A2A 实验演示本地委派与查询子集，完整的远程 OAuth 和跨厂商互操作验收留作扩展。训练实验使用合成样本和小型线性路由器的低秩更新。发布实验使用本地灰度分流，恢复验证使用实际 SQLite 数据和服务进程。

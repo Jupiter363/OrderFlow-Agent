@@ -1,4 +1,6 @@
-# OrderFlow-Agent 云端接续
+# OrderFlow-Agent 云端接续记录
+
+这是第二轮集成前的交接快照。当前运行和验收入口见 [验收指南](acceptance.md)。
 
 在 `Jupiter363/OrderFlow-Agent` 的 `codex/orderflow-round-2` 分支继续。目标是完成两轮优化，覆盖「Agent 大师之路」路线图阶段 0–12 的 OrderFlow 教学任务，并留可复现验收记录。 [课程路线图](https://jupiter-ws.cn/posts/agent/elite-agent-engineer-roadmap/)
 

@@ -1,7 +1,9 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+import logging
 from os import environ
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 from threading import Lock
 from uuid import UUID, uuid4
 
@@ -12,21 +14,35 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command, StateSnapshot
 
+from .intent import IntentDecision, classify_intent
+from .labs.routes import router as labs_router
 from .ledger import RefundLedger
 from .models import Confirmation, RefundQuote, RunView, StartRun
 from .workflow import build_workflow, initial_state, token_matches
 
 
 STATIC_DIR = Path(__file__).with_name("static")
+logger = logging.getLogger(__name__)
 
 
 class OrderFlowLab:
-    def __init__(self, checkpointer: SqliteSaver, ledger: RefundLedger):
+    def __init__(
+        self,
+        checkpointer: SqliteSaver,
+        ledger: RefundLedger,
+        *,
+        intent_classifier: Callable[[str], IntentDecision] = classify_intent,
+    ):
         self.ledger = ledger
-        self.graph = build_workflow(checkpointer, ledger)
+        self.graph = build_workflow(checkpointer, ledger, intent_classifier=intent_classifier)
         # This local lab runs a single worker. Serialize access so that two
         # browser actions cannot advance the same thread concurrently.
         self.lock = Lock()
+
+    def probe(self) -> None:
+        with self.lock:
+            self.graph.get_state(self._config("readiness-probe"))
+            self.ledger.count("readiness-probe")
 
     def create_run(self, start: StartRun) -> RunView:
         run_id = str(uuid4())
@@ -136,6 +152,22 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.include_router(labs_router)
+
+
+@app.get("/health/live", tags=["运行状态"])
+def live() -> dict[str, str]:
+    return {"status": "live"}
+
+
+@app.get("/health/ready", tags=["运行状态"])
+def ready(request: Request) -> dict[str, str]:
+    try:
+        request.app.state.lab.probe()
+    except (AttributeError, SQLiteError):
+        logger.exception("The OrderFlow stores did not pass the readiness probe")
+        raise HTTPException(503, "任务检查点或退款账本暂不可用。") from None
+    return {"status": "ready"}
 
 
 @app.get("/", include_in_schema=False)

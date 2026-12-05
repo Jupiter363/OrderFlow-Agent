@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: orderflow-acceptance-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   acceptance:
     runs-on: ubuntu-latest
@@ -26,11 +29,49 @@ jobs:
           uv run --locked playwright install --with-deps chromium
       - name: Contract and scenario checks
         run: uv run --locked pytest -q
+      - name: Versioned evaluation and training reports
+        run: |
+          uv run --locked python -m orderflow.labs.evaluation --out qa-evidence/eval-report.json
+          uv run --locked python -m orderflow.labs.training --output-dir qa-evidence/training
       - name: Desktop and mobile browser acceptance
         run: uv run --locked python scripts/cloud_ui.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: orderflow-acceptance
+          path: qa-evidence/
+          retention-days: 14
+  infrastructure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      ORDERFLOW_PORT: 18100
+      ORDERFLOW_QDRANT_PORT: 16333
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and start optional services
+        run: docker compose --profile infra up --build --wait --wait-timeout 120
+      - name: Check app readiness and exercise all three data services
+        run: |
+          set -o pipefail
+          mkdir -p qa-evidence
+          python scripts/infra_smoke.py | tee qa-evidence/infra.json
+      - name: Collect container output on failure
+        if: failure()
+        run: |
+          mkdir -p qa-evidence
+          docker compose --profile infra logs --no-color > qa-evidence/infra.log
+      - name: Stop teaching services
+        if: always()
+        run: docker compose --profile infra down
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orderflow-infrastructure
           path: qa-evidence/
           retention-days: 14
