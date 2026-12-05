@@ -160,6 +160,21 @@ button:disabled { cursor: not-allowed; opacity: .52; }
 }
 .error { color: var(--red); }
 .case-summary { color: var(--muted); }
+.capability-facts {
+  display: grid;
+  grid-template-columns: minmax(4rem, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 12px;
+  margin: 0 19px 12px;
+  padding: 10px 12px;
+  background: #f4f6f4;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  font-size: .84rem;
+  line-height: 1.5;
+}
+.capability-facts dt { color: var(--muted); overflow-wrap: anywhere; }
+.capability-facts dd { overflow-wrap: anywhere; white-space: pre-wrap; }
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -198,6 +213,19 @@ button:disabled { cursor: not-allowed; opacity: .52; }
   font-size: .79rem;
 }
 .prompt-pick:hover:enabled { border-color: #a8c4b9; background: var(--blue-tint); }
+.prompt-more { align-self: center; font-size: .79rem; }
+.prompt-more summary { padding: 4px 3px; }
+.prompt-more[open] { flex-basis: 100%; }
+.prompt-bank {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+  padding: 7px 8px;
+  background: #f4f6f4;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
 .composer-box {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -375,7 +403,8 @@ summary { cursor: pointer; width: fit-content; color: var(--blue); font-weight: 
   .chat-transcript { min-block-size: 178px; max-block-size: 360px; }
   .chat-welcome { margin-top: 23px; }
   #send, #reset, .actions button, #next-step { min-height: 44px; }
-  .prompt-pick { min-height: 34px; }
+  .prompt-pick, .prompt-more summary { min-height: 34px; }
+  .prompt-more summary { padding-block: 7px; }
 }
 @media (max-width: 520px) {
   main, .site-header { padding-inline: 14px; }
@@ -384,7 +413,7 @@ summary { cursor: pointer; width: fit-content; color: var(--blue); font-weight: 
   .workbench-header button { padding-inline: 8px; }
   .workbench-panel-header, .chat-transcript, .composer, .pipeline-toolbar,
   .order-facts, .run-record, .ledger, .stage-detail { padding-inline: 13px; }
-  .actions, .quote-proof, .error, .case-summary { margin-inline: 13px; }
+  .actions, .quote-proof, .error, .case-summary, .capability-facts { margin-inline: 13px; }
   .pipeline-body { grid-template-columns: 1fr; }
   .trace-rail { max-block-size: 265px; padding-inline: 8px; border-right: 0; border-bottom: 1px solid var(--rule); }
   .stage-detail { min-height: 136px; }

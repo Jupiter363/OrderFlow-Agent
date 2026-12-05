@@ -17,8 +17,11 @@ from orderflow.ledger import RefundLedger
 from orderflow.models import DEFAULT_REQUEST, Confirmation, Intent, RunStatus, Scenario, StartRun
 
 
+from .routing_eval import evaluate_routing
+
+
 DATASET = Path(__file__).with_name("datasets") / "eval-v1.jsonl"
-LABS = {"eval-trace": ("评估与轨迹归因", "运行 15 条版本化用例，检查状态、证据、工具轨迹和退款笔数。")}
+LABS = {"eval-trace": ("评估与轨迹归因", "运行退款回归与意图换说法测试，检查状态、证据、工具轨迹和退款笔数。")}
 
 
 class Case(BaseModel):
@@ -117,6 +120,7 @@ def run_lab(lab_id: str) -> dict:
     if lab_id not in LABS:
         raise KeyError(lab_id)
     report = evaluate()
+    routing = evaluate_routing()
     return {
         "checks": {
             "versioned_cases_present": report["total"] == 15,
@@ -126,8 +130,10 @@ def run_lab(lab_id: str) -> dict:
                 for row in report["cases"]
             ),
             "failure_taxonomy_empty": not report["failure_categories"],
+            "paraphrases_match": not routing["mismatches"],
+            "paraphrases_cover_all_intents": not routing["missing_intents"],
         },
-        "details": report,
+        "details": {**report, "routing_generalization": routing},
     }
 
 

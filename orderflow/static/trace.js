@@ -5,11 +5,28 @@ const capabilityNames = {
   read_logistics: "查物流",
   read_refund_history: "查退款历史",
   lookup_refund_policy: "查规则版本",
+  read_capability: "执行只读查询",
+  read_tracking: "查包裹轨迹",
+  read_refund_progress: "查退款进度",
+  lookup_return_policy: "查退货条款",
+  lookup_exchange_policy: "查换货条款",
+  read_invoice_status: "查发票状态",
+  lookup_delivery_change_policy: "查配送变更条款",
+  lookup_cancellation_policy: "查取消订单条款",
+  read_after_sales_ticket: "查售后工单",
 };
 
 export const intentNames = {
   refund: "退款申请",
   order_status: "订单查询",
+  tracking: "包裹追踪",
+  refund_status: "退款进度",
+  return_policy: "退货条件",
+  exchange_policy: "换货条件",
+  invoice: "发票查询",
+  delivery_change: "配送信息变更",
+  cancel_order: "订单取消条件",
+  after_sales_ticket: "售后工单查询",
   clarify: "需要澄清",
 };
 
@@ -64,6 +81,7 @@ export const statuses = {
   ineligible: ["未达到退款条件", "stop"],
   rejected: ["退款已拒绝", "stop"],
   order_status: ["查单完成", "success"],
+  information_ready: ["查询完成", "success"],
   needs_clarification: ["待澄清请求", "attention"],
   processing: ["可继续运行", "attention"],
   confirmed_not_committed: ["已核对，未入账", "stop"],
@@ -74,8 +92,9 @@ export const statuses = {
 const stageCopy = {
   classify_intent: ["判断意图", "先判断用户的目标，再决定后面可以调用哪些能力。模型接入时也只负责这一分类。"],
   clarify: ["请求澄清", "当前输入不足以选定能力。流程先停下，让你用更明确的问题重新发起。"],
-  plan_evidence: ["选择能力", "路由结果限定可用的只读工具。查询订单和核对退款条件各有自己的工具范围。"],
+  plan_evidence: ["选择能力", "路由结果限定可用的只读工具。每种意图只会选择完成当前任务所需的工具。"],
   read_order: ["读取订单与物流", "业务工具先检查订单权限，再返回事实。这里展示的是工具结果及其来源。"],
+  read_capability: ["执行只读查询", "工具读取业务状态或规则，并保留来源和版本。这个节点没有写入权限。"],
   read_refund_history: ["读取退款历史", "先向模拟支付服务核对是否已有退款凭证，已有入账就结束这次申请。"],
   retrieve_policy: ["检索规则版本", "从规则资料取得当前条款及版本，下一步还会核对它是否适用于订单。"],
   assemble_context: ["组装上下文", "把订单事实、物流观察、规则版本和证据编号整理成结构化核验材料。规则节点直接读取这份材料。"],
@@ -89,8 +108,22 @@ const stageCopy = {
   reconcile_refund: ["核对权威账本", "查同一笔退款的实际结果。账本已入账或确认未入账会得到不同的结束状态。"],
 };
 
+const capabilityNodeNotes = {
+  read_tracking: "这个节点通过物流工具读取包裹轨迹和最新进度。",
+  read_refund_progress: "这个节点从模拟支付服务读取退款进度。",
+  lookup_return_policy: "这个节点检索适用于订单的退货条款。",
+  lookup_exchange_policy: "这个节点查找当前订单对应的换货条件。",
+  read_invoice_status: "这个节点读取开票状态和可用凭据。",
+  lookup_delivery_change_policy: "这个节点核对修改配送信息的条件。",
+  lookup_cancellation_policy: "这个节点读取订单在当前状态下可否取消的规则。",
+  read_after_sales_ticket: "这个节点读取售后工单的处置进度和记录。",
+};
+
 export function describeStep(event, state, request) {
-  const [title, explanation] = stageCopy[event.node] ?? ["执行节点", "对照这一节点的实际输入、状态和输出。"];
+  const isCapabilityNode = Object.hasOwn(capabilityNodeNotes, event.node);
+  const [title, explanation] = isCapabilityNode
+    ? [capabilityNames[event.node], capabilityNodeNotes[event.node]]
+    : stageCopy[event.node] ?? ["执行节点", "对照这一节点的实际输入、状态和输出。"];
   const order = state.order ?? {};
   const packet = state.context_packet;
   const route = event.routing;
@@ -105,6 +138,17 @@ export function describeStep(event, state, request) {
   } else if (event.node === "plan_evidence") {
     fields.push(["意图", intentNames[state.intent]], ["本次允许的工具", (state.read_tools ?? []).map((key) => capabilityNames[key] ?? key).join("、")]);
     raw = { ...raw, intent: state.intent, allowed_tools: state.read_tools };
+  } else if (isCapabilityNode || event.node === "read_capability") {
+    const result = event.node === "read_capability" || state.capability_result?.tool === event.node
+      ? state.capability_result : null;
+    fields.push(["工具节点", event.node], ["操作范围", "只读查询"]);
+    if (result) {
+      fields.push(["工具", capabilityNames[result.tool] ?? result.tool],
+        ...result.facts.map(({ label, value }) => [label, value]),
+        ["数据来源", result.source], ["数据版本", result.version]);
+      if (result.summary !== event.message) fields.push(["查询结果", result.summary]);
+    }
+    raw = { ...raw, capability_result: result ?? null };
   } else if (event.node === "read_order" || event.node === "read_refund_history") {
     const kind = event.node === "read_order" ? ["order", "logistics"] : ["refund_history"];
     const evidence = (state.evidence ?? []).filter((item) => kind.includes(item.kind));

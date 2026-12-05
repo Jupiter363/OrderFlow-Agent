@@ -17,9 +17,34 @@ Scenario = Literal[
     "expired_approval",
     "response_timeout_uncommitted",
 ]
-Intent = Literal["refund", "order_status", "clarify"]
+Intent = Literal[
+    "refund",
+    "order_status",
+    "clarify",
+    "tracking",
+    "refund_status",
+    "return_policy",
+    "exchange_policy",
+    "invoice",
+    "delivery_change",
+    "cancel_order",
+    "after_sales_ticket",
+]
 IntentSource = Literal["offline", "model", "offline_fallback"]
-ReadTool = Literal["read_order", "read_logistics", "read_refund_history", "lookup_refund_policy"]
+ReadTool = Literal[
+    "read_order",
+    "read_logistics",
+    "read_refund_history",
+    "lookup_refund_policy",
+    "read_tracking",
+    "read_refund_progress",
+    "lookup_return_policy",
+    "lookup_exchange_policy",
+    "read_invoice_status",
+    "lookup_delivery_change_policy",
+    "lookup_cancellation_policy",
+    "read_after_sales_ticket",
+]
 ShipmentStatus = Literal["not_shipped", "shipped"]
 RunStatus = Literal[
     "processing",
@@ -31,6 +56,7 @@ RunStatus = Literal[
     "rejected",
     "settled",
     "order_status",
+    "information_ready",
     "needs_clarification",
     "confirmed_not_committed",
     "already_refunded",
@@ -100,9 +126,26 @@ class Evidence(BaseModel):
     source: str
     detail: str
     id: str | None = None
-    kind: Literal["order", "logistics", "rule", "refund_history", "refund_ledger"] | None = None
+    kind: Literal["order", "logistics", "rule", "refund_history", "refund_ledger", "capability"] | None = None
     version: str | None = None
     order_id: str | None = None
+
+
+class CapabilityFact(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    label: str
+    value: str
+
+
+class CapabilityResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    tool: ReadTool
+    summary: str
+    facts: list[CapabilityFact]
+    source: str
+    version: str
 
 
 class ContextLogisticsObservation(BaseModel):
@@ -154,6 +197,7 @@ class RunView(BaseModel):
     responsibility: Literal["merchant"] | None = None
     policy: RefundPolicy | None = None
     context_packet: ContextPacket | None = None
+    capability_result: CapabilityResult | None = None
     evidence: list[Evidence] = Field(default_factory=list)
     events: list[RunEvent] = Field(default_factory=list)
     read_tools: list[ReadTool] = Field(default_factory=list)

@@ -1,0 +1,90 @@
+{"request":"刚付款三天还没发货，能不能把钱退回来？","expected":"refund"}
+{"request":"物流状态显示还没发货，请问还能申请退款吗？","expected":"refund"}
+{"request":"快递还没发货，我可以退款吗？","expected":"refund"}
+{"request":"这笔买错了，麻烦帮我退钱。","expected":"refund"}
+{"request":"還没發貨，可以退回貨款嗎？","expected":"refund"}
+{"request":"I haven't received my parcel. Could I get my money back?","expected":"refund"}
+{"request":"ＩＳ　Ａ　ＲＥＦＵＮＤ　ＰＯＳＳＩＢＬＥ？","expected":"refund"}
+{"request":"不需要取消订单，帮我申请退款。","expected":"refund"}
+{"request":"这笔订单发货了吗","expected":"order_status"}
+{"request":"帮我查一下这个订单的状态。","expected":"order_status"}
+{"request":"这单大概哪天会发货呀？","expected":"order_status"}
+{"request":"幫我看這筆訂單發貨了沒有","expected":"order_status"}
+{"request":"Has this order been dispatched yet?","expected":"order_status"}
+{"request":"When will my order be shipped?","expected":"order_status"}
+{"request":"我的快递到哪了？","expected":"tracking"}
+{"request":"物流单号能发我一下吗？","expected":"tracking"}
+{"request":"我想看看这笔订单的物流轨迹。","expected":"tracking"}
+{"request":"我的包裹现在在哪儿？","expected":"tracking"}
+{"request":"查下運單編號","expected":"tracking"}
+{"request":"麻烦找一下物 流 单 号。","expected":"tracking"}
+{"request":"WHERE’S MY PARCEL, please?","expected":"tracking"}
+{"request":"Could you send me the waybill number?","expected":"tracking"}
+{"request":"不想把这笔订单取消，只想查一下物流。","expected":"tracking"}
+{"request":"退款到账了吗？","expected":"refund_status"}
+{"request":"前两天申请的退款到没到账？","expected":"refund_status"}
+{"request":"看看这笔订单的退款进度。","expected":"refund_status"}
+{"request":"退的钱多久才到账？","expected":"refund_status"}
+{"request":"這筆退款怎麼還沒到賬？","expected":"refund_status"}
+{"request":"Where's my refund from last week?","expected":"refund_status"}
+{"request":"Has the refund come through yet?","expected":"refund_status"}
+{"request":"我不想申请退款，只查之前的退款记录。","expected":"refund_status"}
+{"request":"我昨天申请了退款，怎么还没到账？","expected":"refund_status"}
+{"request":"退货条件是什么？","expected":"return_policy"}
+{"request":"收到以后还能按七天无理由退吗？","expected":"return_policy"}
+{"request":"这件商品用不上，能把它退回去吗？","expected":"return_policy"}
+{"request":"麻烦告诉我退货退款怎么走流程。","expected":"return_policy"}
+{"request":"Please send me the return instructions.","expected":"return_policy"}
+{"request":"Can I send the item back?","expected":"return_policy"}
+{"request":"尺码不合适，可不可以换货？","expected":"exchange_policy"}
+{"request":"这件偏小，能换大一号吗？","expected":"exchange_policy"}
+{"request":"想换个颜色，怎么处理呀？","expected":"exchange_policy"}
+{"request":"要更換商品规格，在哪儿处理？","expected":"exchange_policy"}
+{"request":"Could I swap this for a larger size?","expected":"exchange_policy"}
+{"request":"I'd like to exchange the item.","expected":"exchange_policy"}
+{"request":"能开电子发票吗？","expected":"invoice"}
+{"request":"订单漏开票了，能补一下吗？","expected":"invoice"}
+{"request":"可以給我電子收據嗎？","expected":"invoice"}
+{"request":"Please email me the purchase receipt.","expected":"invoice"}
+{"request":"Can you send an invoice for this purchase?","expected":"invoice"}
+{"request":"别取消订单，麻烦给我开票。","expected":"invoice"}
+{"request":"能改收货地址吗？","expected":"delivery_change"}
+{"request":"之前填错了，帮我改下收件人。","expected":"delivery_change"}
+{"request":"能把配送地址改成公司吗？","expected":"delivery_change"}
+{"request":"请更改派送时间，我周五不在。","expected":"delivery_change"}
+{"request":"I moved. Please update my shipping address.","expected":"delivery_change"}
+{"request":"Could you reroute my package to my office?","expected":"delivery_change"}
+{"request":"这笔订单能取消吗？","expected":"cancel_order"}
+{"request":"刚下错单，能帮我撤单吗？","expected":"cancel_order"}
+{"request":"请把刚下的订单作废。","expected":"cancel_order"}
+{"request":"请取消这张订单，我暂时用不上。","expected":"cancel_order"}
+{"request":"Can you cancel my pending purchase?","expected":"cancel_order"}
+{"request":"售后工单处理到哪了？","expected":"after_sales_ticket"}
+{"request":"查一下退款工单的进度。","expected":"after_sales_ticket"}
+{"request":"物流售后工单编号是什么？","expected":"after_sales_ticket"}
+{"request":"客服登记的售后单有更新吗？","expected":"after_sales_ticket"}
+{"request":"Could you open a support case for this delayed package?","expected":"after_sales_ticket"}
+{"request":"Where is my refund ticket?","expected":"after_sales_ticket"}
+{"request":"我不想退款了。","expected":"clarify"}
+{"request":"不要给我退款。","expected":"clarify"}
+{"request":"不想把这笔订单取消。","expected":"clarify"}
+{"request":"取消我之前的退款申请。","expected":"clarify"}
+{"request":"Don't cancel my order, please.","expected":"clarify"}
+{"request":"I don’t want a refund right now.","expected":"clarify"}
+{"request":"退款状态和快递单号一起查。","expected":"clarify"}
+{"request":"请帮我退款，再看看订单发货了吗。","expected":"clarify"}
+{"request":"请查发货时间并帮我开张发票。","expected":"clarify"}
+{"request":"我想退换货，能一起了解吗？","expected":"clarify"}
+{"request":"Can you change my address and send the invoice?","expected":"clarify"}
+{"request":"你好，今天上海天气怎么样？","expected":"clarify"}
+{"request":"What’s the exchange rate today?","expected":"clarify"}
+{"request":"想取消下周的会议。","expected":"clarify"}
+{"request":"How does the stock exchange work?","expected":"clarify"}
+{"request":"不用开发票，帮我看看物流轨迹。","expected":"tracking"}
+{"request":"先别改我的收货地址，给我查退款进度。","expected":"refund_status"}
+{"request":"不想提交售后工单，想先了解退款条件。","expected":"refund"}
+{"request":"不用联系平台客服了。","expected":"clarify"}
+{"request":"No need to send me the invoice. Where's my parcel?","expected":"tracking"}
+{"request":"Don't update my delivery address, please check my order.","expected":"order_status"}
+{"request":"Do not open a support case. I just need the tax receipt.","expected":"invoice"}
+{"request":"我就想问一下这件事怎么弄","expected":"clarify"}

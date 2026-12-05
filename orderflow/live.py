@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 StepObserver = Callable[[RunEvent, dict], None]
 LiveAction = Callable[[StepObserver], RunView]
 PUBLIC_STEP_FIELDS = {
+    "capability_result",
     "context_packet",
     "evidence",
     "intent",

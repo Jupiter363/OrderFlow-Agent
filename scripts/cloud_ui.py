@@ -223,8 +223,46 @@ def desktop(page, base):
     start(page, "eligible", "你好")
     state(page, "待澄清请求", 0)
     RESULTS.append("ambiguous intent: clarification shown")
+    extended_tools(page)
     security_preset(page, base)
     desktop_labs(page, base)
+
+
+def extended_tools(page):
+    more = page.locator("#prompt-more summary")
+    expect(more).to_be_visible()
+    more.click()
+    page.get_by_role("button", name="查发票", exact=True).click()
+    expect(page.locator("#request")).not_to_have_value("")
+    phrases = (
+        ("tracking", "read_tracking", "我的快递到哪了？", "shipped"),
+        ("refund_status", "read_refund_progress", "退款到账了吗？", "already_refunded"),
+        ("return_policy", "lookup_return_policy", "退货条件是什么？", "eligible"),
+        ("exchange_policy", "lookup_exchange_policy", "尺码不合适，可不可以换货？", "eligible"),
+        ("invoice", "read_invoice_status", "能开电子发票吗？", "eligible"),
+        ("delivery_change", "lookup_delivery_change_policy", "能改收货地址吗？", "eligible"),
+        ("cancel_order", "lookup_cancellation_policy", "这笔订单能取消吗？", "eligible"),
+        ("after_sales_ticket", "read_after_sales_ticket", "售后工单处理到哪了？", "eligible"),
+    )
+    for intent, tool, utterance, scenario in phrases:
+        response = start(page, scenario, utterance)
+        frames = [json.loads(line) for line in response.text().splitlines()]
+        result = frames[-1]["run"]
+        assert result["intent"] == intent, result["intent"]
+        assert result["capability_result"]["tool"] == tool
+        assert result["confirmation_token"] is None and result["operation_id"] is None
+        assert any(
+            frame["type"] == "step" and frame["event"]["node"] == tool
+            and frame["state"]["capability_result"]["tool"] == tool
+            for frame in frames
+        )
+        state(page, "查询完成", 0)
+        expect(page.locator("#capability-facts")).to_be_visible()
+        expect(page.locator("#approve")).to_be_hidden()
+        page.locator(f"#trace button[data-node='{tool}']").click()
+        expect(page.locator("#stage-fields")).to_contain_text(tool)
+    RESULTS.append("new routes: 8 real tool-named graph nodes and live facts, zero write capability")
+    evidence(page, "09-desktop-tool-node.png", full=False)
 
 
 def security_preset(page, base):

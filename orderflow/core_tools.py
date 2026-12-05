@@ -1,8 +1,12 @@
 """Scoped read-only tools for the local teaching environment."""
 
+from collections.abc import Mapping
+from types import MappingProxyType
+
 from pydantic import BaseModel, ConfigDict
 
-from .models import Intent, OrderSnapshot, ReadTool, RefundPolicy, Scenario, ShipmentStatus
+from .capability_fixtures import CAPABILITY_FIXTURES, HISTORICAL_REFUND_RECEIPT_ID
+from .models import CapabilityResult, Intent, OrderSnapshot, ReadTool, RefundPolicy, Scenario, ShipmentStatus
 
 
 ORDER_ID = "ORD-A1B2C3D4"
@@ -15,10 +19,29 @@ RULE = RefundPolicy(
     minimum_paid_hours=48,
     description="普通商品支付超过 48 小时且尚未发货，可申请全额退款。",
 )
+CAPABILITY_TOOLS: Mapping[Intent, ReadTool] = MappingProxyType({
+    "tracking": "read_tracking",
+    "refund_status": "read_refund_progress",
+    "return_policy": "lookup_return_policy",
+    "exchange_policy": "lookup_exchange_policy",
+    "invoice": "read_invoice_status",
+    "delivery_change": "lookup_delivery_change_policy",
+    "cancel_order": "lookup_cancellation_policy",
+    "after_sales_ticket": "read_after_sales_ticket",
+})
+LOGISTICS_CAPABILITIES: frozenset[Intent] = frozenset(("tracking", "delivery_change", "cancel_order"))
 READ_TOOLS: dict[Intent, tuple[ReadTool, ...]] = {
     "refund": ("read_order", "read_logistics", "read_refund_history", "lookup_refund_policy"),
     "order_status": ("read_order", "read_logistics"),
     "clarify": (),
+    **{
+        intent: (
+            ("read_order", "read_logistics", tool)
+            if intent in LOGISTICS_CAPABILITIES
+            else ("read_order", tool)
+        )
+        for intent, tool in CAPABILITY_TOOLS.items()
+    },
 }
 
 
@@ -56,6 +79,9 @@ class FixtureReadTools:
 
     def read_order(self) -> OrderSnapshot:
         self._require("read_order")
+        return self._order_fixture()
+
+    def _order_fixture(self) -> OrderSnapshot:
         version = (
             "order@1" if self.scenario in ("eligible", "response_timeout")
             else f"{self.scenario}@1"
@@ -71,6 +97,9 @@ class FixtureReadTools:
 
     def read_logistics(self) -> list[LogisticsObservation]:
         self._require("read_logistics")
+        return self._logistics_fixture()
+
+    def _logistics_fixture(self) -> list[LogisticsObservation]:
         if self.scenario == "conflict_evidence":
             return [
                 LogisticsObservation(
@@ -92,9 +121,29 @@ class FixtureReadTools:
         if self.scenario == "already_refunded":
             # This receipt is initial fixture data from the simulated payment
             # service. It is separate from effects caused by the current run.
-            return RefundReceipt(receipt_id="RF-DEMO-HISTORICAL", version="provider@1", amount_cents=12900)
+            return RefundReceipt(receipt_id=HISTORICAL_REFUND_RECEIPT_ID, version="provider@1", amount_cents=12900)
         return None
 
     def lookup_refund_policy(self) -> RefundPolicy:
         self._require("lookup_refund_policy")
         return RULE
+
+    def read_capability(self, order: OrderSnapshot) -> CapabilityResult:
+        """Read the capability selected by the run's intent, scoped to its verified order."""
+        tool = CAPABILITY_TOOLS.get(self.intent)
+        if tool is None:
+            raise ToolAccessDenied("This intent has no additional read capability")
+        self._require(tool)
+
+        expected = self._order_fixture()
+        if self.intent in LOGISTICS_CAPABILITIES:
+            statuses = {
+                item.shipment_status
+                for item in self._logistics_fixture()
+                if item.shipment_status is not None
+            }
+            if len(statuses) == 1:
+                expected = expected.model_copy(update={"shipment_status": next(iter(statuses))})
+        if order != expected:
+            raise ToolAccessDenied("The order does not match the authorized fixture")
+        return CAPABILITY_FIXTURES[tool](order, self.scenario)

@@ -32,6 +32,7 @@ jobs:
       - name: Versioned evaluation and training reports
         run: |
           uv run --locked python -m orderflow.labs.evaluation --out qa-evidence/eval-report.json
+          uv run --locked python -m orderflow.labs.routing_eval --out qa-evidence/intent-paraphrases.json
           uv run --locked python -m orderflow.labs.training --output-dir qa-evidence/training
       - name: Desktop and mobile browser acceptance
         run: uv run --locked python scripts/cloud_ui.py

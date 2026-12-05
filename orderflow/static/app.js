@@ -83,6 +83,8 @@ function clearRun() {
   currentRun = null;
   view.summary.hidden = true;
   view["order-facts"].hidden = true;
+  view["capability-facts"].hidden = true;
+  view["capability-facts"].replaceChildren();
   view.actions.hidden = true;
   view["quote-proof"].hidden = true;
   view["operation-row"].hidden = true;
@@ -150,6 +152,12 @@ function renderRun(run, { scroll = false } = {}) {
   view.reconcile.hidden = !mayReconcile;
   view.reconcile.textContent = run.status === "processing" ? "继续运行" : "查询退款状态";
   view.actions.hidden = !mayConfirm && !mayReconcile;
+  const capability = run.capability_result;
+  view["capability-facts"].hidden = !capability;
+  renderFields(view["capability-facts"], capability ? [
+    ...capability.facts.map(({ label, value }) => [label, value]),
+    ["数据来源", capability.source + " · " + capability.version],
+  ] : []);
   renderQuote(run.quote);
   if (view.record) view.record.hidden = false;
   if (view["run-scenario"]) view["run-scenario"].textContent = view.scenario.options[view.scenario.selectedIndex]?.textContent ?? "当前任务";

@@ -49,6 +49,29 @@ API 用 `POST /api/runs` 创建任务，例如发送 `{"scenario":"response_time
 
 首页使用 `POST /api/live/runs` 逐行读取 NDJSON。收到 `started` 时保存任务 ID，工作流实际运行时返回 `step`，结束或暂停时返回 `result`，异常时返回 `error`。确认与对账在 `/api/live/runs/{run_id}/confirm` 和 `/api/live/runs/{run_id}/reconcile` 使用相同事件格式。断开连接后可以按任务 ID 查询已保存进度。
 
+## 用同一个输入框练习意图路由
+
+选「更多示例」或用你自己的说法。每条路径先查订单权限，然后沿条件边进入对应的工具节点。点开右侧节点，可以核对实际读取的工具、数据版本和结果。
+
+| 你可以问 | 路由到的工具节点 |
+| --- | --- |
+| 我的包裹到哪了？ | `read_tracking` 查包裹轨迹 |
+| 退款到账了吗？ | `read_refund_progress` 查模拟退款服务 |
+| 退货有什么条件？ | `lookup_return_policy` 查退货条款 |
+| 尺码不合适，可以换货吗？ | `lookup_exchange_policy` 查换货条款 |
+| 能开电子发票吗？ | `read_invoice_status` 查开票状态 |
+| 能改收货地址吗？ | `lookup_delivery_change_policy` 查配送变更条款 |
+| 能取消这笔订单吗？ | `lookup_cancellation_policy` 查取消条款 |
+| 售后工单处理到哪了？ | `read_after_sales_ticket` 查工单进度 |
+
+这些工具只读取模拟资料。退款申请仍走独立审批和账本流程，订单取消、配送变更、开票、退换货和工单状态的查询不会修改业务数据。每次请求仍绑定当前练习订单，输入其他 ORD- 开头的编号时会拒绝读取。
+
+这些工具节点共用一个执行器。意图先确定允许读的工具，条件边把任务送到对应节点，工具本身再核对权限。离线路由回归可以通过以下命令复跑，结果包括每种意图的样本数和错分。
+
+```bash
+uv run --locked python -m orderflow.labs.routing_eval --out qa-evidence/intent-paraphrases.json
+```
+
 ## 运行课程实验
 
 课程页先给出可带入售后对话的示例。发出问题后，沿任务轨迹核对 Agent 的意图、证据和动作。各章节还提供独立实验，可在网页或命令行运行。每项实验给出 `checks` 断言和 `details` 运行结果，命令行在断言失败时返回非零退出码。
@@ -74,6 +97,6 @@ uv run --locked python -m orderflow.labs rule-evidence --out qa-evidence/rule-ev
 
 ## 可选模型接入
 
-配置 `ORDERFLOW_MODEL_BASE_URL`（带版本路径的兼容 API 基址）、`ORDERFLOW_MODEL`（模型名）和可选的 `ORDERFLOW_MODEL_API_KEY` 后，服务会在意图分类节点调用兼容的 `/chat/completions` 接口。模型接收用户输入并选择查单、退款或请求澄清。连接失败或输出无法通过校验时，回退到离线分类。订单、规则、审批与写入由模拟业务代码处理。课程实验保留离线夹具。
+配置 `ORDERFLOW_MODEL_BASE_URL`（带版本路径的兼容 API 基址）、`ORDERFLOW_MODEL`（模型名）和可选的 `ORDERFLOW_MODEL_API_KEY` 后，服务会在意图分类节点调用兼容的 `/chat/completions` 接口。模型只接收用户输入，并输出本项目定义的售后意图或请求澄清。离线路由支持常见中英文搭配、否定和歧义检测。连接失败或输出无法通过校验时，回退到离线分类。订单、规则、审批与写入由模拟业务代码处理。课程实验保留离线夹具。
 
 MCP 实验运行本地只读服务。A2A 实验演示本地委派与查询子集，完整的远程 OAuth 和跨厂商互操作验收留作扩展。训练实验使用合成样本和小型线性路由器的低秩更新。发布实验使用本地灰度分流，恢复验证使用实际 SQLite 数据和服务进程。

@@ -1,14 +1,24 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
+import re
 from secrets import compare_digest, token_urlsafe
 from typing import Any, Literal, NotRequired, TypedDict
+from unicodedata import normalize
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from .core_tools import BUYER_ID, READ_TOOLS, RULE, FixtureReadTools, ToolAccessDenied
+from .core_tools import (
+    BUYER_ID,
+    CAPABILITY_TOOLS,
+    ORDER_ID,
+    READ_TOOLS,
+    RULE,
+    FixtureReadTools,
+    ToolAccessDenied,
+)
 from .intent import IntentDecision, classify_intent
 from .ledger import RefundLedger
 from .models import (
@@ -30,6 +40,20 @@ from .models import (
 
 
 APPROVAL_TTL = timedelta(minutes=15)
+EXPLICIT_ORDER_ID = re.compile(r"(?<![A-Z0-9_-])ORD-[A-Z0-9][A-Z0-9_-]*")
+INTENT_LABELS: dict[Intent, str] = {
+    "refund": "退款申请",
+    "order_status": "查询订单",
+    "tracking": "物流跟踪",
+    "refund_status": "查询退款进度",
+    "return_policy": "查询退货规则",
+    "exchange_policy": "查询换货规则",
+    "invoice": "查询发票",
+    "delivery_change": "查询改址条件",
+    "cancel_order": "查询取消订单条件",
+    "after_sales_ticket": "查询售后工单",
+    "clarify": "需要澄清",
+}
 
 
 class WorkflowState(TypedDict):
@@ -43,7 +67,8 @@ class WorkflowState(TypedDict):
     evidence: list[dict]
     intent: NotRequired[Intent]
     intent_source: NotRequired[IntentSource]
-    order: NotRequired[dict]
+    order: NotRequired[dict | None]
+    capability_result: NotRequired[dict]
     read_tools: NotRequired[list[ReadTool]]
     evidence_conflict: NotRequired[bool]
     logistics_observations: NotRequired[list[dict]]
@@ -116,7 +141,7 @@ def classify(
 ) -> dict:
     decision = intent_classifier(state["request"])
     source = "模型" if decision.source == "model" else "离线分类器"
-    labels = {"refund": "退款申请", "order_status": "查询订单", "clarify": "需要澄清"}
+    label = INTENT_LABELS[decision.intent]
     reasons = {
         "refund": "进入退款查证，读取订单、物流、退款历史和当前规则。",
         "order_status": "进入只读查单，只计划读取订单和物流。",
@@ -126,12 +151,12 @@ def classify(
         intent=decision.intent,
         source=decision.source,
         next_node=next_intent_node(decision.intent),
-        reason=reasons[decision.intent],
+        reason=reasons.get(decision.intent, f"先核对订单权限，再调用{label}的只读工具。"),
     )
     return record(
         state,
         "classify_intent",
-        f"由{source}判定请求意图为{labels[decision.intent]}。",
+        f"由{source}判定请求意图为{label}。",
         routing=routing,
         intent=decision.intent,
         intent_source=decision.source,
@@ -139,26 +164,37 @@ def classify(
 
 
 def plan_evidence(state: WorkflowState) -> dict:
-    selected = READ_TOOLS[state["intent"]]
-    message = (
-        "查询计划包含订单、物流、历史退款和版本化规则。"
-        if state["intent"] == "refund"
-        else "查询计划包含订单和物流。"
-    )
+    intent = state["intent"]
+    selected = READ_TOOLS[intent]
+    if intent == "refund":
+        message = "查询计划包含订单、物流、历史退款和版本化规则。"
+    elif intent == "order_status":
+        message = "查询计划包含订单和物流。"
+    else:
+        logistics = "、物流" if "read_logistics" in selected else ""
+        message = f"查询计划包含订单{logistics}和{INTENT_LABELS[intent]}所需证据。"
     return record(state, "plan_evidence", message, read_tools=list(selected))
 
 
 def clarify(state: WorkflowState) -> dict:
     return record(
-        state, "clarify", "请说明想查询订单状态，还是想核对退款条件。", status="needs_clarification"
+        state, "clarify", "还不能确定要先处理哪一项。请选一个目标，例如查物流、查退款进度或查发票。", status="needs_clarification"
     )
 
 
 def read_order(state: WorkflowState) -> dict:
+    supplied_ids = set(EXPLICIT_ORDER_ID.findall(normalize("NFKC", state["request"]).upper()))
+    if supplied_ids - {ORDER_ID}:
+        return record(
+            state,
+            "read_order",
+            "当前练习仅能读取会话绑定的订单。请核对请求中的订单编号。",
+            status="permission_denied",
+        )
     tools = tools_for(state)
     try:
         order = tools.read_order()
-        observations = tools.read_logistics()
+        observations = tools.read_logistics() if "read_logistics" in READ_TOOLS[state["intent"]] else []
     except ToolAccessDenied:
         return record(
             state, "read_order", "当前演示身份没有这笔订单的读取权限。", status="permission_denied"
@@ -219,6 +255,47 @@ def read_order(state: WorkflowState) -> dict:
         evidence_conflict=conflict,
         logistics_observations=[item.model_dump() for item in logistics],
         evidence=[item.model_dump() for item in evidence],
+    )
+
+
+def next_after_order(state: WorkflowState) -> str:
+    if state["status"] != "processing":
+        return END
+    if state["intent"] == "refund":
+        return "read_refund_history"
+    return CAPABILITY_TOOLS[state["intent"]]
+
+
+def read_capability(state: WorkflowState, *, node: ReadTool) -> dict:
+    order = OrderSnapshot.model_validate(state["order"])
+    try:
+        result = tools_for(state).read_capability(order)
+    except ToolAccessDenied:
+        return record(
+            state,
+            node,
+            "当前演示身份没有这笔订单的查询权限。",
+            status="permission_denied",
+            order=None,
+            evidence=[],
+        )
+    if result.tool != node:
+        raise RuntimeError("The tool result did not match the selected capability.")
+    evidence = Evidence(
+        source=result.source,
+        detail=result.summary,
+        id=f"capability:{result.tool}:{result.version}",
+        kind="capability",
+        version=result.version,
+        order_id=order.order_id,
+    )
+    return record(
+        state,
+        node,
+        result.summary,
+        status="information_ready",
+        capability_result=result.model_dump(mode="json"),
+        evidence=[*state["evidence"], evidence.model_dump()],
     )
 
 
@@ -530,6 +607,10 @@ def build_workflow(
     graph.add_node("clarify", clarify)
     graph.add_node("plan_evidence", plan_evidence)
     graph.add_node("read_order", read_order)
+    capability_nodes = list(dict.fromkeys(CAPABILITY_TOOLS.values()))
+    for node in capability_nodes:
+        graph.add_node(node, partial(read_capability, node=node))
+        graph.add_edge(node, END)
     graph.add_node("read_refund_history", read_refund_history)
     graph.add_node("retrieve_policy", retrieve_policy)
     graph.add_node("assemble_context", assemble_context)
@@ -550,8 +631,8 @@ def build_workflow(
     graph.add_edge("plan_evidence", "read_order")
     graph.add_conditional_edges(
         "read_order",
-        lambda state: "read_refund_history" if state["status"] == "processing" else END,
-        ["read_refund_history", END],
+        next_after_order,
+        ["read_refund_history", *capability_nodes, END],
     )
     graph.add_conditional_edges(
         "read_refund_history",

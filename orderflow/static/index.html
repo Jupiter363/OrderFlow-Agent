@@ -39,12 +39,13 @@
         <div class="chat-transcript">
           <div id="conversation-empty" class="chat-welcome">
             <h3>这笔订单想办什么？</h3>
-            <p>试着查物流、询问退款条件，或提出退款申请。涉及退款时，Agent 会等你确认金额。</p>
+            <p>试着查包裹、退款进度或发票，也可以询问退换货条件。退款写入前，Agent 会等你确认金额。</p>
           </div>
           <div id="conversation" class="chat-list" role="log" aria-label="对话记录" aria-relevant="additions text"></div>
         </div>
         <p class="error" id="error" role="alert" hidden></p>
         <p class="case-summary" id="summary" hidden></p>
+        <dl id="capability-facts" class="capability-facts" aria-label="只读查询结果" hidden></dl>
         <section id="actions" class="actions" aria-label="当前可执行操作" hidden>
           <button type="button" class="primary" id="approve" hidden>确认退款</button>
           <button type="button" class="secondary" id="reject" hidden>拒绝退款</button>
@@ -60,6 +61,19 @@
             <button type="button" class="prompt-pick" data-prompt="这笔订单发货了吗？">查物流</button>
             <button type="button" class="prompt-pick" data-prompt="请帮我看看这笔订单能不能退款">看退款条件</button>
             <button type="button" class="prompt-pick" data-prompt="这笔订单还没发货，请帮我申请退款。">申请退款</button>
+            <details class="prompt-more" id="prompt-more">
+              <summary>更多示例</summary>
+              <div class="prompt-bank">
+                <button type="button" class="prompt-pick" data-prompt="我的包裹现在到哪儿了？">包裹到哪了</button>
+                <button type="button" class="prompt-pick" data-prompt="请查一下这笔订单的退款进度。">退款进度</button>
+                <button type="button" class="prompt-pick" data-prompt="这笔订单适用什么退货条件？">退货条件</button>
+                <button type="button" class="prompt-pick" data-prompt="这笔订单可以换货吗？">换货条件</button>
+                <button type="button" class="prompt-pick" data-prompt="这笔订单的发票开了吗？">查发票</button>
+                <button type="button" class="prompt-pick" data-prompt="这笔订单能修改收货地址吗？">改收货地址</button>
+                <button type="button" class="prompt-pick" data-prompt="这笔订单还可以取消吗？">取消订单</button>
+                <button type="button" class="prompt-pick" data-prompt="请查询我的售后工单进度。">售后工单</button>
+              </div>
+            </details>
           </div>
           <div class="composer-box">
             <label for="request" class="sr-only">输入售后请求</label>
