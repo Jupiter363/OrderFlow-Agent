@@ -13,8 +13,11 @@ from .intent import IntentDecision, classify_intent
 from .ledger import RefundLedger
 from .models import (
     Confirmation,
+    ContextLogisticsObservation,
+    ContextPacket,
     Evidence,
     Intent,
+    IntentRoute,
     IntentSource,
     OrderSnapshot,
     ReadTool,
@@ -43,6 +46,8 @@ class WorkflowState(TypedDict):
     order: NotRequired[dict]
     read_tools: NotRequired[list[ReadTool]]
     evidence_conflict: NotRequired[bool]
+    logistics_observations: NotRequired[list[dict]]
+    context_packet: NotRequired[dict]
     policy_version: NotRequired[str]
     responsibility: NotRequired[Literal["merchant"]]
     policy: NotRequired[dict]
@@ -86,9 +91,24 @@ def read_order_snapshot(subject_id: str, scenario: Scenario) -> OrderSnapshot | 
     return order
 
 
-def record(state: WorkflowState, node: str, message: str, **updates: Any) -> dict:
-    event = RunEvent(node=node, message=message)
-    return {**updates, "message": message, "events": [*state["events"], event.model_dump()]}
+def record(
+    state: WorkflowState,
+    node: str,
+    message: str,
+    *,
+    routing: IntentRoute | None = None,
+    **updates: Any,
+) -> dict:
+    event = RunEvent(node=node, message=message, routing=routing)
+    return {
+        **updates,
+        "message": message,
+        "events": [*state["events"], event.model_dump(exclude_none=True)],
+    }
+
+
+def next_intent_node(intent: Intent) -> Literal["clarify", "plan_evidence"]:
+    return "clarify" if intent == "clarify" else "plan_evidence"
 
 
 def classify(
@@ -97,10 +117,22 @@ def classify(
     decision = intent_classifier(state["request"])
     source = "模型" if decision.source == "model" else "离线分类器"
     labels = {"refund": "退款申请", "order_status": "查询订单", "clarify": "需要澄清"}
+    reasons = {
+        "refund": "进入退款查证，读取订单、物流、退款历史和当前规则。",
+        "order_status": "进入只读查单，只计划读取订单和物流。",
+        "clarify": "当前请求未选定任务，先澄清，暂不读取业务工具。",
+    }
+    routing = IntentRoute(
+        intent=decision.intent,
+        source=decision.source,
+        next_node=next_intent_node(decision.intent),
+        reason=reasons[decision.intent],
+    )
     return record(
         state,
         "classify_intent",
         f"由{source}判定请求意图为{labels[decision.intent]}。",
+        routing=routing,
         intent=decision.intent,
         intent_source=decision.source,
     )
@@ -131,7 +163,16 @@ def read_order(state: WorkflowState) -> dict:
         return record(
             state, "read_order", "当前演示身份没有这笔订单的读取权限。", status="permission_denied"
         )
-    observed_statuses = {item.shipment_status for item in observations if item.shipment_status}
+    logistics = [
+        ContextLogisticsObservation(
+            evidence_id=f"logistics:{item.version}",
+            source=item.source,
+            version=item.version,
+            shipment_status=item.shipment_status,
+        )
+        for item in observations
+    ]
+    observed_statuses = {item.shipment_status for item in logistics if item.shipment_status}
     conflict = len(observed_statuses) > 1
     if len(observed_statuses) == 1:
         order = order.model_copy(update={"shipment_status": next(iter(observed_statuses))})
@@ -153,12 +194,12 @@ def read_order(state: WorkflowState) -> dict:
             Evidence(
                 source=item.source,
                 detail=f"{shipment_label[item.shipment_status]}。",
-                id=f"logistics:{item.version}",
+                id=item.evidence_id,
                 kind="logistics",
                 version=item.version,
                 order_id=order.order_id,
             )
-            for item in observations
+            for item in logistics
         ),
     ]
     message = "已读取订单。"
@@ -176,6 +217,7 @@ def read_order(state: WorkflowState) -> dict:
         status=status,
         order=order.model_dump(),
         evidence_conflict=conflict,
+        logistics_observations=[item.model_dump() for item in logistics],
         evidence=[item.model_dump() for item in evidence],
     )
 
@@ -224,18 +266,72 @@ def evidence_ids(state: WorkflowState) -> list[str]:
     return [item["id"] for item in state["evidence"] if item.get("id")]
 
 
+def assemble_context(state: WorkflowState) -> dict:
+    """Normalize scoped tool results into the rule verifier's input."""
+    saved_observations = state.get("logistics_observations")
+    if saved_observations is None:
+        # A resumed legacy run may have reached the graph without typed observations.
+        return record(state, "assemble_context", "此任务沿用旧版检查点保存的证据。")
+    logistics = [ContextLogisticsObservation.model_validate(item) for item in saved_observations]
+    statuses = {item.shipment_status for item in logistics if item.shipment_status is not None}
+    if len(statuses) == 1:
+        logistics_state: Literal["confirmed", "missing", "conflicting"] = "confirmed"
+        shipment_status = next(iter(statuses))
+    else:
+        logistics_state = "conflicting" if statuses else "missing"
+        shipment_status = None
+
+    order = OrderSnapshot.model_validate(state["order"]).model_copy(
+        update={"shipment_status": shipment_status}
+    )
+    policy = RefundPolicy.model_validate(state["policy"])
+    packet = ContextPacket(
+        order=order,
+        policy=policy,
+        logistics_state=logistics_state,
+        logistics_observations=logistics,
+        evidence_ids=evidence_ids(state),
+    )
+    descriptions = {
+        "confirmed": "物流来源一致",
+        "missing": "缺少有效物流状态",
+        "conflicting": "物流来源互相冲突",
+    }
+    return record(
+        state,
+        "assemble_context",
+        f"已为退款核验整理订单、规则和证据引用。{descriptions[packet.logistics_state]}。",
+        context_packet=packet.model_dump(),
+    )
+
+
 def evaluate_policy(state: WorkflowState) -> dict:
-    order = OrderSnapshot.model_validate(state["order"])
-    # Existing checkpoints may only contain the version string.
-    policy = RefundPolicy.model_validate(state["policy"]) if state.get("policy") else RULE
-    if state.get("evidence_conflict"):
+    if state.get("context_packet") is not None:
+        packet = ContextPacket.model_validate(state["context_packet"])
+        order, policy = packet.order, packet.policy
+        conflicting = packet.logistics_state == "conflicting"
+        missing_logistics = packet.logistics_state == "missing"
+        references = packet.evidence_ids
+    else:
+        # Older checkpoints can already have a pending evaluate_policy node.
+        order = OrderSnapshot.model_validate(state["order"])
+        policy = RefundPolicy.model_validate(state["policy"]) if state.get("policy") else RULE
+        conflicting = state.get("evidence_conflict", False)
+        missing_logistics = order.shipment_status is None
+        references = evidence_ids(state)
+    if conflicting:
         return record(
             state,
             "evaluate_policy",
             "仓库与承运商的发货状态冲突，请先补充可核实的物流证据。",
             status="needs_evidence",
         )
-    if order.product_type is None or order.paid_hours is None or order.shipment_status is None:
+    if (
+        missing_logistics
+        or order.product_type is None
+        or order.paid_hours is None
+        or order.shipment_status is None
+    ):
         return record(
             state,
             "evaluate_policy",
@@ -262,7 +358,7 @@ def evaluate_policy(state: WorkflowState) -> dict:
         order_version=order.version,
         rule_version=policy.version,
         expires_at=datetime.now(UTC) + APPROVAL_TTL,
-        evidence_ids=evidence_ids(state),
+        evidence_ids=references,
         token=token_urlsafe(24),
     )
     return record(
@@ -317,6 +413,8 @@ def approved_quote(state: WorkflowState) -> RefundQuote | None:
     quote = RefundQuote.model_validate(state["quote"])
     confirmation = Confirmation.model_validate(state["confirmation"])
     order = read_order_snapshot(state["subject_id"], state["scenario"])
+    context = state.get("context_packet")
+    packet_matches = context is None or quote.evidence_ids == context["evidence_ids"]
     if (
         confirmation.approved
         and token_matches(quote.token, confirmation.confirmation_token)
@@ -325,6 +423,7 @@ def approved_quote(state: WorkflowState) -> RefundQuote | None:
         and quote.run_id == state["run_id"]
         and quote.subject_id == state["subject_id"]
         and quote.rule_version == RULE.version
+        and packet_matches
         and (not quote.evidence_ids or quote.evidence_ids == evidence_ids(state))
         and order is not None
         and quote.order_id == order.order_id
@@ -433,6 +532,7 @@ def build_workflow(
     graph.add_node("read_order", read_order)
     graph.add_node("read_refund_history", read_refund_history)
     graph.add_node("retrieve_policy", retrieve_policy)
+    graph.add_node("assemble_context", assemble_context)
     graph.add_node("evaluate_policy", evaluate_policy)
     graph.add_node("await_confirmation", await_confirmation)
     graph.add_node("prepare_operation", prepare_operation)
@@ -443,7 +543,7 @@ def build_workflow(
     graph.add_edge(START, "classify_intent")
     graph.add_conditional_edges(
         "classify_intent",
-        lambda state: "clarify" if state["intent"] == "clarify" else "plan_evidence",
+        lambda state: next_intent_node(state["intent"]),
         ["clarify", "plan_evidence"],
     )
     graph.add_edge("clarify", END)
@@ -458,7 +558,8 @@ def build_workflow(
         lambda state: "retrieve_policy" if state["status"] == "processing" else END,
         ["retrieve_policy", END],
     )
-    graph.add_edge("retrieve_policy", "evaluate_policy")
+    graph.add_edge("retrieve_policy", "assemble_context")
+    graph.add_edge("assemble_context", "evaluate_policy")
     graph.add_conditional_edges(
         "evaluate_policy",
         lambda state: "await_confirmation" if state["status"] == "awaiting_confirmation" else END,

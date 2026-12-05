@@ -2,59 +2,80 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="运行 Agent 大师之路的配套技术实验">
+  <meta name="description" content="用真实的售后问题跟学 Agent 大师之路，观察意图、证据、确认和对账。">
   <title>OrderFlow-Agent · 课程实验</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/labs.css">
   <script src="/static/labs.js" defer></script>
 </head>
-<body>
+<body class="lessons-view">
   <header class="site-header">
     <a class="wordmark" href="/">OrderFlow<span> / </span>Agent</a>
     <nav aria-label="课程导航">
-      <a href="/">售后演练</a>
+      <a href="/">售后对话</a>
       <a href="https://jupiter-ws.cn/series/ai-agent/">Agent 大师之路</a>
     </nav>
   </header>
 
   <main class="labs-page">
-    <header class="intro">
+    <header class="intro lessons-intro">
       <h1>课程实验</h1>
-      <p>按路线图选择实验，运行后查看每项检查和原始输出。</p>
+      <p>输入一句售后问题，看 Agent 怎么查证、在哪一步停下来。再按章节核对这一步的设计。</p>
     </header>
-    <noscript><p>请启用 JavaScript 后运行实验。</p></noscript>
 
-    <div class="lab-workspace">
-      <section class="lab-catalog" aria-labelledby="lab-list-title" aria-busy="true">
-        <header class="catalog-header">
-          <h2 id="lab-list-title" tabindex="-1">选择实验</h2>
-        </header>
-        <p id="lab-list-message" class="lab-list-message" role="status">正在加载实验列表…</p>
-        <ul id="lab-list"></ul>
-        <button class="secondary lab-list-retry" id="lab-list-retry" type="button" hidden>重新加载</button>
-      </section>
+    <section class="lesson-start" aria-labelledby="lesson-start-title">
+      <div class="lesson-example">
+        <h2 id="lesson-start-title">先做一次退款对话</h2>
+        <blockquote>请帮我看看这笔订单能不能退款</blockquote>
+        <p>发送后，找出 Agent 引用的退款规则。确认前，留意模拟退款账本是不是 0 笔。</p>
+        <a class="lesson-link lesson-link-primary" href="/?lesson=approval">带这句话去对话</a>
+      </div>
 
-      <section class="lab-result" id="lab-result" aria-labelledby="lab-result-title" aria-busy="false">
-        <header class="case-header">
-          <h2 id="lab-result-title" tabindex="-1" aria-describedby="lab-status">检查结果</h2>
-          <span class="status" id="lab-status" role="status">未运行</span>
-        </header>
-        <div class="lab-result-body">
-          <p class="lab-result-note" id="lab-result-note">从列表运行一个实验，查看本次检查结果。</p>
-          <p class="lab-result-error" id="lab-error" role="alert" hidden></p>
-          <ul id="lab-checks" class="lab-checks" aria-label="检查项" hidden></ul>
-          <details id="lab-details" class="lab-details" hidden>
-            <summary>查看原始输出</summary>
-            <pre id="lab-output"></pre>
-          </details>
-          <div class="lab-result-actions" id="lab-result-actions" hidden>
-            <button class="secondary" id="lab-retry" type="button">重新运行</button>
-            <button class="secondary" id="lab-back" type="button">返回实验列表</button>
-          </div>
+      <div class="lesson-choices">
+        <h3>换个问题或订单场景</h3>
+        <ul>
+          <li><a href="/?lesson=route"><strong>只问发货了吗</strong><span>看 Agent 走哪条路径</span></a></li>
+          <li><a href="/?lesson=context"><strong>核对退款依据</strong><span>找出订单与规则引用</span></a></li>
+          <li><a href="/?lesson=planning"><strong>物流证据冲突</strong><span>看 Agent 为什么停下</span></a></li>
+          <li><a href="/?lesson=security"><strong>订单不属于你</strong><span>确认订单详情没有出现</span></a></li>
+          <li><a href="/?lesson=recovery"><strong>退款响应超时</strong><span>按原操作继续对账</span></a></li>
+        </ul>
+      </div>
+    </section>
+
+    <noscript><p>启用 JavaScript 后可加载章节并核对实验结果。</p></noscript>
+
+    <section class="lab-catalog" aria-labelledby="lab-list-title" aria-busy="true">
+      <header class="catalog-header">
+        <h2 id="lab-list-title" tabindex="-1">按章节练习</h2>
+        <p>先读问题和观察目标。想核对预期行为时，再运行该章节的独立实验。</p>
+      </header>
+      <p id="lab-list-message" class="lab-list-message" role="status">正在加载实验列表…</p>
+      <ol id="lab-list"></ol>
+      <button class="secondary lab-list-retry" id="lab-list-retry" type="button" hidden>重新加载</button>
+    </section>
+
+    <section class="lab-result" id="lab-result" aria-labelledby="lab-result-title" aria-busy="false" hidden>
+      <header class="case-header">
+        <h2 id="lab-result-title" tabindex="-1" aria-describedby="lab-status">检查结果</h2>
+        <span class="status" id="lab-status" role="status">未运行</span>
+      </header>
+      <div class="lab-result-body">
+        <p class="lab-result-note" id="lab-result-note"></p>
+        <p class="lab-result-error" id="lab-error" role="alert" hidden></p>
+        <ul id="lab-checks" class="lab-checks" aria-label="检查项" hidden></ul>
+        <details id="lab-details" class="lab-details" hidden>
+          <summary>查看原始输出</summary>
+          <pre id="lab-output"></pre>
+        </details>
+        <div class="lab-result-actions" id="lab-result-actions" hidden>
+          <button class="secondary" id="lab-retry" type="button">重新运行</button>
+          <button class="secondary" id="lab-back" type="button">返回实验列表</button>
         </div>
-      </section>
-    </div>
+      </div>
+    </section>
   </main>
 </body>
 </html>

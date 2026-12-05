@@ -105,9 +105,40 @@ class Evidence(BaseModel):
     order_id: str | None = None
 
 
+class ContextLogisticsObservation(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    evidence_id: str
+    source: str
+    version: str
+    shipment_status: ShipmentStatus | None
+
+
+class ContextPacket(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    purpose: Literal["refund_eligibility"] = "refund_eligibility"
+    order: OrderSnapshot
+    policy: RefundPolicy
+    logistics_state: Literal["confirmed", "missing", "conflicting"]
+    logistics_observations: list[ContextLogisticsObservation]
+    evidence_ids: list[str]
+
+
+class IntentRoute(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    input: Literal["request_text"] = "request_text"
+    intent: Intent
+    source: IntentSource
+    next_node: Literal["clarify", "plan_evidence"]
+    reason: str
+
+
 class RunEvent(BaseModel):
     node: str
     message: str
+    routing: IntentRoute | None = None
 
 
 class RunView(BaseModel):
@@ -122,6 +153,7 @@ class RunView(BaseModel):
     policy_version: str | None = None
     responsibility: Literal["merchant"] | None = None
     policy: RefundPolicy | None = None
+    context_packet: ContextPacket | None = None
     evidence: list[Evidence] = Field(default_factory=list)
     events: list[RunEvent] = Field(default_factory=list)
     read_tools: list[ReadTool] = Field(default_factory=list)

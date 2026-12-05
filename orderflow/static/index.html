@@ -2,11 +2,12 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Agent 大师之路的售后订单工程练习">
-  <title>OrderFlow-Agent · 售后流程演练</title>
+  <meta name="description" content="通过一笔模拟售后订单，观察 Agent 如何路由、读取证据并执行。">
+  <title>OrderFlow-Agent · Agent 运行演练</title>
   <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+  <script type="module" src="/static/app.js"></script>
 </head>
 <body>
   <header class="site-header">
@@ -18,57 +19,114 @@
     </nav>
   </header>
 
-  <main>
-    <header class="intro">
-      <h1>售后流程演练</h1>
-      <p>用一笔模拟订单走完规则核对、人工确认和退款对账。</p>
+  <main class="chat-page">
+    <header class="workbench-header">
+      <div>
+        <h1>Agent 运行演练</h1>
+        <p>输入一条售后请求，跟着流程查看 Agent 读了什么、做了什么。</p>
+      </div>
+      <button class="secondary" id="reset" type="button">新对话</button>
     </header>
+    <noscript><p>请启用 JavaScript 后开始演练。</p></noscript>
 
-    <div class="workspace">
-      <aside class="controls" aria-labelledby="exercise-heading">
-        <h2 id="exercise-heading">选择练习</h2>
-        <form id="exercise">
-          <label for="scenario">订单场景</label>
-          <select id="scenario" name="scenario" aria-describedby="scenario-note">
-            <optgroup label="审批与对账">
-              <option value="eligible">符合规则，正常退款</option>
-              <option value="expired_approval">确认有效期已过</option>
-              <option value="response_timeout">退款已入账，响应丢失</option>
-              <option value="response_timeout_uncommitted">响应超时，退款未入账</option>
-              <option value="already_refunded">历史退款已入账</option>
-            </optgroup>
-            <optgroup label="证据、权限与规则">
-              <option value="missing_evidence">缺少物流证据</option>
-              <option value="conflict_evidence">物流证据冲突</option>
-              <option value="permission_denied">无权查看此订单</option>
-              <option value="threshold_boundary">恰好付款 48 小时</option>
-              <option value="preorder">预售商品</option>
-              <option value="shipped">订单已发货</option>
-            </optgroup>
-          </select>
-          <p class="scenario-note" id="scenario-note"></p>
-          <label for="request">用户请求</label>
-          <textarea id="request" name="request" rows="3" maxlength="400" required>请帮我看看这笔订单能不能退款</textarea>
-          <button class="primary" type="submit">开始演练</button>
-        </form>
-
-        <section class="ledger" aria-labelledby="ledger-heading">
-          <h2 id="ledger-heading">模拟退款账本</h2>
-          <p><output id="refund-count" aria-live="polite">0</output><span>次退款入账</span></p>
-          <small>每次演练使用独立账本。</small>
-        </section>
-      </aside>
-
-      <section class="case-panel" aria-labelledby="case-heading" aria-busy="false">
-        <header class="case-header">
-          <div>
-            <span class="case-label" id="run-scenario">当前任务</span>
-            <h2 id="case-heading" tabindex="-1" aria-describedby="case-status">等待开始</h2>
-          </div>
-          <span id="case-status" class="status" role="status">未运行</span>
+    <div class="teaching-workbench">
+      <section class="conversation-panel case-panel" aria-labelledby="case-heading" aria-busy="false">
+        <header class="workbench-panel-header">
+          <h2 id="case-heading" tabindex="-1" aria-describedby="case-status">对话</h2>
+          <span id="case-status" class="status" role="status">等待输入</span>
         </header>
+
+        <div class="chat-transcript">
+          <div id="conversation-empty" class="chat-welcome">
+            <h3>这笔订单想办什么？</h3>
+            <p>试着查物流、询问退款条件，或提出退款申请。涉及退款时，Agent 会等你确认金额。</p>
+          </div>
+          <div id="conversation" class="chat-list" role="log" aria-label="对话记录" aria-relevant="additions text"></div>
+        </div>
         <p class="error" id="error" role="alert" hidden></p>
-        <p class="summary" id="summary">运行一个场景后，这里会显示证据、处理状态和执行轨迹。</p>
+        <p class="case-summary" id="summary" hidden></p>
+        <section id="actions" class="actions" aria-label="当前可执行操作" hidden>
+          <button type="button" class="primary" id="approve" hidden>确认退款</button>
+          <button type="button" class="secondary" id="reject" hidden>拒绝退款</button>
+          <button type="button" class="primary" id="reconcile" hidden>查询退款状态</button>
+        </section>
+        <details class="quote-proof" id="quote-proof" hidden>
+          <summary>查看审批凭证</summary>
+          <dl id="quote-fields"></dl>
+        </details>
+
+        <form id="exercise" class="composer" method="post">
+          <div class="prompt-picks" aria-label="示例请求">
+            <button type="button" class="prompt-pick" data-prompt="这笔订单发货了吗？">查物流</button>
+            <button type="button" class="prompt-pick" data-prompt="请帮我看看这笔订单能不能退款">看退款条件</button>
+            <button type="button" class="prompt-pick" data-prompt="这笔订单还没发货，请帮我申请退款。">申请退款</button>
+          </div>
+          <div class="composer-box">
+            <label for="request" class="sr-only">输入售后请求</label>
+            <textarea id="request" name="request" rows="2" maxlength="400" placeholder="这笔订单还没发货，可以退款吗？" aria-describedby="composer-hint" required></textarea>
+            <button class="primary" type="submit" id="send">发送</button>
+          </div>
+          <div class="composer-meta">
+            <p id="composer-hint">使用模拟订单，可以直接体验退款前的人工确认。</p>
+            <a id="view-process" href="#pipeline">查看运行流程</a>
+          </div>
+          <details class="scenario-settings">
+            <summary>切换模拟场景</summary>
+            <div class="scenario-content">
+              <label for="scenario">订单场景</label>
+              <select id="scenario" name="scenario" aria-describedby="scenario-note">
+                <optgroup label="审批与对账">
+                  <option value="eligible">符合规则，正常退款</option>
+                  <option value="expired_approval">确认有效期已过</option>
+                  <option value="response_timeout">退款已入账，响应丢失</option>
+                  <option value="response_timeout_uncommitted">响应超时，退款未入账</option>
+                  <option value="already_refunded">历史退款已入账</option>
+                </optgroup>
+                <optgroup label="证据、权限与规则">
+                  <option value="missing_evidence">缺少物流证据</option>
+                  <option value="conflict_evidence">物流证据冲突</option>
+                  <option value="permission_denied">无权查看此订单</option>
+                  <option value="threshold_boundary">恰好付款 48 小时</option>
+                  <option value="preorder">预售商品</option>
+                  <option value="shipped">订单已发货</option>
+                </optgroup>
+              </select>
+              <p class="scenario-note" id="scenario-note"></p>
+            </div>
+          </details>
+        </form>
+      </section>
+
+      <section id="pipeline" class="pipeline-panel" aria-labelledby="pipeline-title" tabindex="-1">
+        <header class="workbench-panel-header">
+          <h2 id="pipeline-title">运行流程</h2>
+          <span id="pipeline-status" class="status" role="status">等待请求</span>
+        </header>
+
+        <div class="pipeline-toolbar">
+          <label class="guided-toggle" for="guided">
+            <input type="checkbox" id="guided">
+            逐步查看
+          </label>
+          <button class="secondary" type="button" id="next-step" disabled>下一步</button>
+          <button class="secondary" type="button" id="follow-live" hidden>回到最新一步</button>
+        </div>
+
+        <div class="pipeline-body">
+          <nav class="trace-rail" aria-label="执行步骤">
+            <ol id="trace" class="trace-list"></ol>
+            <p class="pipeline-empty" id="trace-empty">发送请求后，这里会列出实际执行的节点。</p>
+          </nav>
+          <section id="stage-detail" class="stage-detail" aria-labelledby="stage-title">
+            <h3 id="stage-title">步骤详情</h3>
+            <p id="stage-explanation">选择一个节点，查看它用到的数据和判断结果。</p>
+            <dl id="stage-fields" class="stage-fields"></dl>
+            <details id="stage-raw-wrap" class="stage-raw-wrap" hidden>
+              <summary>查看节点数据</summary>
+              <pre id="stage-raw"></pre>
+            </details>
+          </section>
+        </div>
 
         <dl class="order-facts" id="order-facts" hidden>
           <div><dt>实付</dt><dd id="amount"></dd></div>
@@ -77,31 +135,21 @@
           <div><dt>发货状态</dt><dd id="shipping"></dd></div>
         </dl>
 
-        <section id="actions" class="actions" aria-label="下一步操作" hidden>
-          <button type="button" class="primary" id="approve" hidden>确认退款</button>
-          <button type="button" class="secondary" id="reject" hidden>拒绝退款</button>
-          <button type="button" class="primary" id="reconcile" hidden>查询退款状态</button>
-        </section>
-
-        <details class="quote-proof" id="quote-proof" hidden>
-          <summary>查看审批凭证</summary>
-          <dl id="quote-fields"></dl>
-        </details>
-
-        <div id="record" class="record" hidden>
-          <section aria-labelledby="trace-heading">
-            <h3 id="trace-heading">执行轨迹</h3>
-            <ol id="trace"></ol>
-          </section>
-          <section aria-labelledby="evidence-heading">
-            <h3 id="evidence-heading">证据与规则</h3>
-            <ul id="evidence"></ul>
+        <section id="record" class="run-record" aria-label="本次运行凭据" hidden>
+          <details>
+            <summary>运行凭据</summary>
+            <p id="run-scenario" class="run-scenario"></p>
+            <ul id="evidence" class="run-evidence"></ul>
             <dl class="identifiers">
-              <div id="read-tools-row" hidden><dt>已调用的只读工具</dt><dd id="read-tools"></dd></div>
+              <div id="read-tools-row" hidden><dt>本次选择的只读工具</dt><dd id="read-tools"></dd></div>
               <div><dt>任务 ID</dt><dd id="run-id"></dd></div>
               <div id="operation-row" hidden><dt>操作 ID</dt><dd id="operation-id"></dd></div>
             </dl>
-          </section>
+          </details>
+        </section>
+        <div class="ledger">
+          <span>本轮模拟退款</span>
+          <strong><output id="refund-count" aria-live="polite" aria-label="模拟退款入账次数">0</output> 笔入账</strong>
         </div>
       </section>
     </div>

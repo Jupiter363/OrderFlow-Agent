@@ -17,6 +17,7 @@ ARTIFACTS = Path("qa-evidence")
 ARTIFACTS.mkdir(exist_ok=True)
 RESULTS = []
 ERRORS = []
+REFUND_REQUEST = "请帮我看看这笔订单能不能退款"
 LAB_IDS = {
     "runtime-contract", "prompt-contract", "paradigms", "mcp-tools", "memory",
     "rule-evidence", "plan-verifier", "a2a-handoff", "tool-sft", "eval-trace",
@@ -28,7 +29,7 @@ LAB_IDS = {
 def server(data_dir, port):
     settings = {
         key: value for key, value in os.environ.items()
-        if not key.startswith("ORDERFLOW_MODEL_")
+        if key != "ORDERFLOW_MODEL" and not key.startswith("ORDERFLOW_MODEL_")
     }
     settings["ORDERFLOW_DATA_DIR"] = str(data_dir)
     with (ARTIFACTS / "server.log").open("a", encoding="utf-8") as log:
@@ -72,12 +73,13 @@ def observe(page, label):
 
 
 def layout(page, label, base, *, labs=False):
-    path, title = ("/static/labs.html", "课程实验") if labs else ("/", "售后流程演练")
+    path, title = ("/static/labs.html", "课程实验") if labs else ("/", "Agent 运行演练")
     expect(page).to_have_url(base + path)
     expect(page).to_have_title("OrderFlow-Agent · " + title)
-    expect(page.get_by_role("heading", name=title)).to_be_visible()
+    expect(page.get_by_role("heading", name=title, level=1, exact=True)).to_be_visible()
     if not labs:
-        expect(page.get_by_role("button", name="开始演练")).to_be_visible()
+        expect(page.get_by_role("button", name="发送", exact=True)).to_be_visible()
+        expect(page.locator("textarea")).to_have_count(1)
     expect(page.locator("vite-error-overlay, nextjs-portal, #webpack-dev-server-client-overlay")).to_have_count(0)
     dimensions = page.evaluate("() => ({viewport: innerWidth, document: document.documentElement.scrollWidth})")
     assert dimensions["document"] <= dimensions["viewport"], (label, dimensions)
@@ -90,9 +92,39 @@ def state(page, label, count):
     expect(page.locator("#error")).to_be_hidden()
 
 
-def start(page, scenario):
-    page.locator("#scenario").select_option(scenario)
-    page.get_by_role("button", name="开始演练").click()
+def live_post(page, path, button):
+    with page.expect_response(lambda response: (
+        response.url.endswith(path) and response.request.method == "POST"
+    )) as pending:
+        button.click()
+    response = pending.value
+    assert response.ok, (path, response.status)
+    assert response.headers.get("content-type", "").startswith("application/x-ndjson")
+    return response
+
+
+def send(page, scenario, request):
+    response = live_post(page, "/api/live/runs", page.get_by_role("button", name="发送", exact=True))
+    assert response.request.post_data_json == {"scenario": scenario, "request": request}
+    expect(page.locator("#request")).to_have_value("")
+    expect(page.locator('#conversation [data-role="user"] .chat-content').last).to_have_text(request)
+    return response
+
+
+def start(page, scenario, request=REFUND_REQUEST):
+    select = page.locator("#scenario")
+    drawer = select.locator("xpath=ancestor::details[1]")
+    if drawer.get_attribute("open") is None:
+        drawer.locator("summary").click()
+    select.select_option(scenario)
+    page.locator("#request").fill(request)
+    return send(page, scenario, request)
+
+
+def advance(page, action, button_name):
+    run = page.locator("#run-id").text_content()
+    assert run
+    return live_post(page, f"/api/live/runs/{run}/{action}", page.get_by_role("button", name=button_name))
 
 
 def evidence(page, name, full=True):
@@ -103,17 +135,48 @@ def desktop(page, base):
     observe(page, "desktop")
     page.goto(base)
     layout(page, "desktop 1440x1000", base)
+    expect(page.locator("#request")).to_have_value("")
     evidence(page, "01-desktop-initial.png", full=False)
 
-    start(page, "eligible")
+    guided = page.get_by_role("checkbox", name="逐步查看")
+    guided.check()
+    response = start(page, "eligible")
+    frames = [json.loads(line) for line in response.text().splitlines()]
+    assert frames[0]["type"] == "started" and frames[-1]["type"] == "result"
+    assert frames[-1]["run"]["status"] == "awaiting_confirmation"
+    next_step = page.locator("#next-step")
+    expect(next_step).to_be_enabled()
+    expect(page.locator("#trace button")).to_have_count(1)
+    expect(page.locator("#stage-title")).to_have_text("判断意图")
+    evidence(page, "08-desktop-guided.png", full=False)
+    next_step.click()
+    expect(page.locator("#trace button")).to_have_count(2)
+    expect(page.locator("#stage-title")).to_have_text("选择能力")
+    guided.uncheck()
     state(page, "等待人工确认", 0)
     expect(page.locator("#amount")).to_contain_text("129.00")
     expect(page.locator("#summary")).to_contain_text("责任方为商家")
     expect(page.locator("#shipping")).to_have_text("未发货")
+    page.locator("#record summary").click()
     expect(page.locator("#evidence")).to_contain_text("refund-cn@18#R001")
     expect(page.locator("#quote-proof")).to_be_visible()
+    page.locator("#trace button[data-node='assemble_context']").click()
+    expect(page.locator("#stage-title")).to_have_text("组装上下文")
+    fields = page.locator("#stage-fields")
+    expect(fields).to_be_visible()
+    for text in ("核对退款资格", "发货事实已确认", "refund-cn@18#R001", "证据编号"):
+        expect(fields).to_contain_text(text)
+    page.locator("#stage-raw-wrap summary").click()
+    raw = page.locator("#stage-raw")
+    expect(raw).to_be_visible()
+    raw_text = raw.text_content()
+    packet = json.loads(raw_text)["context_packet"]
+    assert packet["order"]["order_id"] == "ORD-A1B2C3D4"
+    assert packet["policy"]["version"] == "refund-cn@18#R001"
+    assert packet["evidence_ids"] and "confirmation_token" not in raw_text
+    RESULTS.append("live NDJSON: guided mode advances one node at a time and exposes the real context packet")
     evidence(page, "02-desktop-approval.png")
-    page.get_by_role("button", name="确认退款").click()
+    advance(page, "confirm", "确认退款")
     state(page, "退款已核对", 1)
     expect(page.locator("#operation-id")).not_to_be_empty()
     expect(page.get_by_role("button", name="确认退款")).to_be_hidden()
@@ -121,7 +184,7 @@ def desktop(page, base):
 
     start(page, "eligible")
     state(page, "等待人工确认", 0)
-    page.get_by_role("button", name="拒绝退款").click()
+    advance(page, "confirm", "拒绝退款")
     state(page, "退款已拒绝", 0)
     RESULTS.append("reject: 0 refunds and no approval button after rejection")
     expect(page.get_by_role("button", name="确认退款")).to_be_hidden()
@@ -131,40 +194,55 @@ def desktop(page, base):
         ("conflict_evidence", "待补充证据"),
         ("already_refunded", "退款已入账"),
         ("shipped", "未达到退款条件"),
-        ("permission_denied", "权限不足"),
         ("threshold_boundary", "未达到退款条件"),
         ("preorder", "未达到退款条件"),
     ):
         start(page, scenario)
         state(page, label, 0)
         expect(page.get_by_role("button", name="确认退款")).to_be_hidden()
-        if scenario == "permission_denied":
-            expect(page.locator("#order-facts")).to_be_hidden()
         RESULTS.append(f"{scenario}: {label}, 0 refunds")
 
     start(page, "expired_approval")
     state(page, "等待人工确认", 0)
-    page.get_by_role("button", name="确认退款").click()
+    advance(page, "confirm", "确认退款")
     state(page, "确认已过期", 0)
     RESULTS.append("expired quote: no refund")
     start(page, "response_timeout_uncommitted")
     state(page, "等待人工确认", 0)
-    page.get_by_role("button", name="确认退款").click()
+    advance(page, "confirm", "确认退款")
     state(page, "待对账", 0)
-    page.get_by_role("button", name="查询退款状态").click()
+    advance(page, "reconcile", "查询退款状态")
     state(page, "已核对，未入账", 0)
     RESULTS.append("before-commit timeout: no refund and no blind retry")
 
-    page.locator("#request").fill("这笔订单发货了吗")
-    start(page, "eligible")
+    start(page, "eligible", "这笔订单发货了吗")
     state(page, "查单完成", 0)
     expect(page.locator("#trace")).to_contain_text("查询订单")
     RESULTS.append("order status: read-only intent, 0 refunds")
-    page.locator("#request").fill("你好")
-    start(page, "eligible")
+    start(page, "eligible", "你好")
     state(page, "待澄清请求", 0)
     RESULTS.append("ambiguous intent: clarification shown")
+    security_preset(page, base)
     desktop_labs(page, base)
+
+
+def security_preset(page, base):
+    page.goto(base + "/?lesson=security")
+    expect(page.locator("#request")).to_have_value(REFUND_REQUEST)
+    expect(page.locator("#scenario")).to_have_value("permission_denied")
+    send(page, "permission_denied", REFUND_REQUEST)
+    state(page, "权限不足", 0)
+    expect(page.locator("#order-facts")).to_be_hidden()
+    expect(page.get_by_role("button", name="确认退款")).to_be_hidden()
+    expect(page.locator("#trace button[data-node='retrieve_policy']")).to_have_count(0)
+    expect(page.locator("#trace button[data-node='assemble_context']")).to_have_count(0)
+    expect(page.locator("#evidence li")).to_have_count(0)
+    page.locator("#trace button[data-node='read_order']").click()
+    expect(page.locator("#stage-fields")).to_contain_text("本次未返回证据")
+    page.locator("#stage-raw-wrap summary").click()
+    raw = json.loads(page.locator("#stage-raw").text_content())
+    assert raw["evidence"] == [] and "order" not in raw
+    RESULTS.append("security lesson: preset starts a denied run with no order, rule, or evidence leakage")
 
 
 def open_labs(page, base, label):
@@ -223,14 +301,13 @@ def mobile(page, base, restart_server):
     observe(page, "mobile")
     page.goto(base)
     layout(page, "mobile 390x844", base)
+    expect(page.locator("#request")).to_have_value("")
     start(page, "response_timeout")
-    expect(page.locator("#approve")).to_be_in_viewport()
-    expect(page.locator("#case-heading")).to_be_focused()
     state(page, "等待人工确认", 0)
-    page.get_by_role("button", name="确认退款").click()
+    expect(page.locator("#approve")).to_be_in_viewport()
+    advance(page, "confirm", "确认退款")
     state(page, "待对账", 1)
     expect(page.locator("#reconcile")).to_be_in_viewport()
-    expect(page.locator("#case-heading")).to_be_focused()
     operation = page.locator("#operation-id").text_content()
     run = page.locator("#run-id").text_content()
     assert operation and run
@@ -241,16 +318,20 @@ def mobile(page, base, restart_server):
     state(page, "待对账", 1)
     expect(page.locator("#run-id")).to_have_text(run)
     expect(page.locator("#operation-id")).to_have_text(operation)
-    page.get_by_role("button", name="查询退款状态").click()
+    advance(page, "reconcile", "查询退款状态")
     state(page, "退款已核对", 1)
     expect(page.locator("#operation-id")).to_have_text(operation)
-    expect(page.locator("#trace")).to_contain_text("reconcile_refund")
+    expect(page.locator("#trace button[data-node='reconcile_refund']")).to_contain_text("核对权威账本")
     layout(page, "mobile after reconciliation", base)
     evidence(page, "04-mobile-settled.png")
     RESULTS.append(
         "response timeout: real server restart restores same run and operation, "
         "reconcile preserves exactly 1 refund"
     )
+    page.locator("#view-process").click()
+    expect(page).to_have_url(base + "/#pipeline")
+    expect(page.get_by_role("heading", name="运行流程", exact=True)).to_be_in_viewport()
+    RESULTS.append("mobile: the process link scrolls to the actual workflow panel")
     descriptors = open_labs(page, base, "mobile course labs")
     lab = next(item for item in descriptors if item["id"] == "runtime-contract")
     run_lab(page, base, lab, keyboard=True)
@@ -283,7 +364,9 @@ def main():
             return previous, pid
 
         restart_server()
-        browser = browser_api.chromium.launch()
+        browser = browser_api.chromium.launch(
+            executable_path=os.getenv("ORDERFLOW_BROWSER_EXECUTABLE") or None
+        )
         print(f"Chromium {browser.version}", flush=True)
         for label, check, width, height in (
             ("desktop", lambda page: desktop(page, base), 1440, 1000),
@@ -301,7 +384,7 @@ def main():
                 page.close()
         browser.close()
     report = {"checks": RESULTS, "errors": ERRORS}
-    (ARTIFACTS / "results.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    (ARTIFACTS / "results.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(report, indent=2, ensure_ascii=False), flush=True)
     if ERRORS:
         raise SystemExit(1)

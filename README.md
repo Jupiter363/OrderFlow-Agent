@@ -1,6 +1,6 @@
 # OrderFlow-Agent
 
-「Agent 大师之路」的订单售后练习。用 Python、FastAPI、Pydantic 和 LangGraph 完成查单、规则核对、人工确认和退款对账。网页包含一条可暂停、可恢复的模拟退款流程和 11 项课程实验。默认离线运行，退款只写本地模拟账本。
+「Agent 大师之路」的订单售后练习。用 Python、FastAPI、Pydantic 和 LangGraph 完成查单、规则核对、人工确认和退款对账。网页用一条对话展开 Agent 的实时执行步骤，并提供 11 项课程实验。默认离线运行，退款只写本地模拟账本。
 
 [阅读 Agent 大师之路](https://jupiter-ws.cn/series/ai-agent/) · [阶段 0–12 验收矩阵](docs/acceptance.md)
 
@@ -41,13 +41,17 @@ docker run --rm -p 127.0.0.1:8100:8100 -v orderflow-data:/var/lib/orderflow orde
 | 无权查看此订单 | 权限检查拦截请求。响应没有订单内容和业务证据。 |
 | 恰好付款 48 小时、预售商品、已发货 | 不满足当前规则，当前入账 0 笔。 |
 
-还可把问题换成「这笔订单发货了吗」，观察只读查单路径。每次「开始演练」创建独立任务和证据轨迹。
+先在首页输入「这笔订单发货了吗」，看右侧只执行订单查询路径。再问「请帮我看看这笔订单能不能退款」，依次打开「判断意图」「选择能力」「组装上下文」和「核验退款条件」。上下文页列出订单版本、物流来源、规则和证据编号。退款核验读取这份材料，最终停在人工确认。
+
+每次「发送」会创建一个独立任务。同一轮的退款确认与对账继续使用原任务 ID。可展开「切换模拟场景」改变模拟数据，再用同一句话观察不同结果。切换「逐步查看」后，点「下一步」查看已收到的节点事件。展示节奏不会推进审批。
 
 API 用 `POST /api/runs` 创建任务，例如发送 `{"scenario":"response_timeout"}`。从响应取得 `run_id` 和 `confirmation_token`，向 `POST /api/runs/{run_id}/confirm` 提交 `{"approved":true,"confirmation_token":"…"}`。通过 `GET /api/runs/{run_id}` 查询任务，通过 `POST /api/runs/{run_id}/reconcile` 恢复待对账任务。完整结构见 [API 文档](http://127.0.0.1:8100/docs)。
 
+首页使用 `POST /api/live/runs` 逐行读取 NDJSON。收到 `started` 时保存任务 ID，工作流实际运行时返回 `step`，结束或暂停时返回 `result`，异常时返回 `error`。确认与对账在 `/api/live/runs/{run_id}/confirm` 和 `/api/live/runs/{run_id}/reconcile` 使用相同事件格式。断开连接后可以按任务 ID 查询已保存进度。
+
 ## 运行课程实验
 
-可在课程实验页选择阶段并运行，也可以在仓库根目录用命令行运行。每项实验给出 `checks` 断言和 `details` 运行结果。实验使用独立夹具，命令行在断言失败时返回非零退出码。
+课程页先给出可带入售后对话的示例。发出问题后，沿任务轨迹核对 Agent 的意图、证据和动作。各章节还提供独立实验，可在网页或命令行运行。每项实验给出 `checks` 断言和 `details` 运行结果，命令行在断言失败时返回非零退出码。
 
 ```bash
 uv run --locked python -m orderflow.labs
